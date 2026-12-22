@@ -1,0 +1,16 @@
+# Build output
+/tandem
+/bin/
+/dist/
+*.test
+*.out
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local tools
+.DS_Store
+.raycast/
+.claude/
