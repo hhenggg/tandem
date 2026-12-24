@@ -44,6 +44,7 @@ func TestLoadErrors(t *testing.T) {
 	}{
 		{"missing file", filepath.Join(t.TempDir(), "nope.yml"), "read compose file"},
 		{"broken YAML", writeCompose(t, "services: [web"), "parse"},
+		{"empty file", writeCompose(t, ""), "no x-tandem block"},
 		{"no x-tandem block", writeCompose(t, "services: {}"), "no x-tandem block"},
 		{"no server", writeCompose(t, `
 x-tandem:
@@ -53,6 +54,11 @@ x-tandem:
 x-tandem:
   server: deploy@203.0.113.10
 `), "no app"},
+		{"misspelled setting", writeCompose(t, `
+x-tandem:
+  app: shop
+  sever: deploy@203.0.113.10
+`), "line 4: field sever not found"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,5 +70,17 @@ x-tandem:
 				t.Errorf("got error %q, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestLoadReportsAllProblems(t *testing.T) {
+	_, err := Load(writeCompose(t, "x-tandem: {}"))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{"no server config", "no app"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("got error %q, want it to contain %q", err, want)
+		}
 	}
 }
