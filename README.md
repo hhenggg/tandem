@@ -5,9 +5,12 @@
 
 Deploy Docker Compose apps to your own server without downtime.
 
-> **Status: early development, not ready for production.** Deploys and rollbacks
-> were tested under traffic, but only with small apps on one server. The Slack and
-> Telegram messages have not been tried with the real services yet.
+> **Tandem is open for testing, and your feedback is very welcome!** Try it on a
+> spare server and [tell us how it went](https://github.com/hhenggg/tandem/issues),
+> good or bad.
+>
+> It is an early version, so please don't use it in production yet. Deploys and
+> rollbacks were tested under traffic, but only with small apps on one server.
 
 ## What it does
 
@@ -133,8 +136,12 @@ Each one reads the compose file in the current folder. Use `-f` for another file
 
 ## Contributing
 
-Bug reports and ideas are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how
-to build and test Tandem, and [SECURITY.md](SECURITY.md) for security problems.
+Every bug report, idea and question helps. You don't need to write code:
+[open an issue](https://github.com/hhenggg/tandem/issues) and tell us what you
+tried and what was confusing.
+
+If you do want to write code, [CONTRIBUTING.md](CONTRIBUTING.md) shows how to build
+and test Tandem. For security problems, see [SECURITY.md](SECURITY.md).
 
 ## License
 
