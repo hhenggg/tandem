@@ -122,17 +122,6 @@ Each one reads the compose file in the current folder. Use `-f` for another file
   rollback cannot undo**, such as changes to your database
 - [Daily commands](docs/commands.md): `status`, `history`, `logs`, `rollback`
 
-## Roadmap
-
-- [x] Check and split the compose file
-- [x] Prepare a server
-- [x] Switch releases without dropping requests
-- [x] Roll back automatically when real requests start failing
-- [x] `status`, `history`, `logs` and a manual `rollback`
-- [x] Slack and Telegram messages
-- [ ] Run a real app with it for a while
-- [ ] Downloads and a Homebrew install
-
 ## Contributing
 
 Bug reports and ideas are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how
