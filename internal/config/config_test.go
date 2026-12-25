@@ -58,7 +58,7 @@ x-tandem:
 x-tandem:
   app: shop
   sever: deploy@203.0.113.10
-`), "line 4: field sever not found"},
+`), `line 4: unknown setting "sever" in x-tandem`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,5 +82,58 @@ func TestLoadReportsAllProblems(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("got error %q, want it to contain %q", err, want)
 		}
+	}
+}
+
+func TestLoadListsEveryProblemUnderOnePath(t *testing.T) {
+	path := writeCompose(t, `
+x-tandem:
+  sever: deploy@203.0.113.10
+  ap: shop
+  app: shop
+`)
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{
+		`line 3: unknown setting "sever"`,
+		`line 4: unknown setting "ap"`,
+		"no server config",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("got error %q, want it to contain %q", err, want)
+		}
+	}
+	if got := strings.Count(err.Error(), path); got != 1 {
+		t.Errorf("got error %q, want the path once, not %d times", err, got)
+	}
+}
+
+func TestLoadDoesNotCallUnreadSettingsMissing(t *testing.T) {
+	tests := []struct {
+		name    string
+		app     string
+		wantErr string
+	}{
+		{"duplicate key", "app: a\n  app: b", `mapping key "app" already defined`},
+		{"wrong value type", "app: [a]", "cannot unmarshal !!seq"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeCompose(t, "x-tandem:\n  server: s\n  "+tt.app))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("got error %q, want it to contain %q", err, tt.wantErr)
+			}
+			for _, unwanted := range []string{"no app config", "no server config"} {
+				if strings.Contains(err.Error(), unwanted) {
+					t.Errorf("got error %q, want it not to contain %q", err, unwanted)
+				}
+			}
+		})
 	}
 }

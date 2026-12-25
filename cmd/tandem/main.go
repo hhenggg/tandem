@@ -19,7 +19,7 @@ func main() {
 }
 
 func newRootCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:           "tandem",
 		Short:         "Zero-downtime Docker Compose deployments on a single server",
 		Version:       version,
@@ -30,4 +30,6 @@ func newRootCmd() *cobra.Command {
 			return cmd.Help()
 		},
 	}
+	cmd.AddCommand(newValidateCmd())
+	return cmd
 }

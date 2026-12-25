@@ -5,8 +5,23 @@ server without downtime. It is being designed to start the new version next to
 the old one, move traffic over, and roll back automatically if real requests
 start failing.
 
-> **Status: early development, not usable yet.** The command only supports
-> `--help` and `--version` so far. It cannot deploy anything.
+> **Status: early development, not usable yet.** The command can only check a
+> compose file so far. It cannot deploy anything.
+
+## Check a compose file
+
+`tandem validate` checks that the `x-tandem` block has the `app` and `server`
+settings and no unknown ones:
+
+```yaml
+x-tandem:
+  app: shop
+  server: deploy@203.0.113.10
+```
+
+It reads `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
+`docker-compose.yml` from the current folder, whichever it finds first. Use
+`-f` to check another file.
 
 ## Build and test
 
