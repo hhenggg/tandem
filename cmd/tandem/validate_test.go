@@ -157,6 +157,29 @@ func TestValidateShowOneFile(t *testing.T) {
 	}
 }
 
+func TestValidateShowHidesNotifySecrets(t *testing.T) {
+	t.Setenv("TANDEM_TEST_HOOK", "https://hooks.example.com/fake-hook")
+	t.Setenv("TANDEM_TEST_TOKEN", "123456:fake-token")
+	t.Chdir(t.TempDir())
+	writeFile(t, "compose.yaml", validCompose+`  notify:
+    slack: {webhook_url: "${TANDEM_TEST_HOOK}"}
+    telegram: {bot_token: "${TANDEM_TEST_TOKEN}", chat_id: "@fake_channel"}
+services:
+  web: {image: a}
+  db: {image: b, x-tandem: {role: stateful}}
+`)
+
+	out, err := run(t, "validate", "--show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"fake-hook", "fake-token", "fake_channel"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("got %q, want it not to contain %q", out, secret)
+		}
+	}
+}
+
 func TestValidateReportsDockerProblems(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "compose.yaml", validCompose+"services:\n  web: {image: a, prots: 1}\n")

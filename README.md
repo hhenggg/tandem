@@ -28,6 +28,12 @@ x-tandem:
     max_latency_increase: 1.5x
     failed_checks: 3
     min_requests: 20
+  notify: # optional
+    slack:
+      webhook_url: ${SLACK_WEBHOOK_URL}
+    telegram:
+      bot_token: ${TELEGRAM_BOT_TOKEN}
+      chat_id: ${TELEGRAM_CHAT_ID}
 ```
 
 `app` can use only lower case letters, numbers, `-` and `_`, and must start with
@@ -64,8 +70,29 @@ The rules:
 - With `auto: true`, `bake` must be long enough for `failed_checks` checks, one
   every 30 seconds. A `bake` of `0s` means the new version is not watched.
 
-`tls_email`, `bake`, `drain` and `rollback` are only checked for now, since
-Tandem cannot deploy yet.
+`notify` says where Tandem will send its messages. You can use Slack, Telegram,
+both or neither.
+
+| Setting in `notify` | Meaning |
+| --- | --- |
+| `slack.webhook_url` | The address of a Slack incoming webhook. It is a secret |
+| `telegram.bot_token` | The token that `@BotFather` gave your bot. It is a secret |
+| `telegram.chat_id` | The chat to write to, a number such as `-1001234567890` or a name such as `"@mychannel"` |
+
+The rules:
+
+- Telegram needs both `bot_token` and `chat_id`, or neither.
+- A secret must come from a [placeholder](#placeholders), so that it is not typed
+  into the compose file.
+- `webhook_url` can be any `https://` address, so tools that accept Slack's
+  messages work too.
+- Put quotes around `"@mychannel"`, since YAML needs them.
+- A setting that is left out or empty is off, without any warning.
+- A placeholder that is not set is still an error. On a computer without the
+  secret, `${SLACK_WEBHOOK_URL:-}` leaves the setting empty instead.
+
+`tls_email`, `bake`, `drain`, `rollback` and `notify` are only checked for now,
+since Tandem cannot deploy yet. No message is sent.
 
 A compose file can hold only one YAML document. A `---` at the very start is
 fine.

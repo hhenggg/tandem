@@ -3,9 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"time"
 
@@ -55,10 +53,7 @@ func readRollback(env environment, s *settings, bake time.Duration) (Rollback, [
 	rollback := defaultRollback
 	var written rollbackSettings
 	problems := decodeProblems(s.Rollback.Decode(&written), "")
-	for _, name := range slices.Sorted(maps.Keys(written.Unknown)) {
-		line := written.Unknown[name].Line
-		problems = append(problems, fmt.Errorf("line %d: unknown setting %q in rollback", line, name))
-	}
+	problems = append(problems, unknownSettings(written.Unknown, "rollback")...)
 
 	// Some of these are nil. errors.Join drops those.
 	problems = append(problems,

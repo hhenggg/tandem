@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -28,6 +31,7 @@ type Config struct {
 	Bake     time.Duration // how long to watch the new version before the old one is removed
 	Drain    time.Duration // how long the old version gets to finish its open requests
 	Rollback Rollback
+	Notify   Notify
 	Services map[string]Service // every service by name, with or without x-tandem
 }
 
@@ -40,6 +44,7 @@ type settings struct {
 	Bake     yaml.Node `yaml:"bake"`
 	Drain    yaml.Node `yaml:"drain"`
 	Rollback yaml.Node `yaml:"rollback"`
+	Notify   yaml.Node `yaml:"notify"`
 }
 
 // composeFile lists the parts of a compose file that Tandem reads.
@@ -62,6 +67,9 @@ var (
 	notSettings    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.(settings|serviceSettings)$`)
 	notFile        = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.composeFile$`)
 	notRollback    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.rollbackSettings$`)
+	notNotify      = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.notifySettings$`)
+	notSlack       = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.slackSettings$`)
+	notTelegram    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.telegramSettings$`)
 	notTextKey     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into string$`)
 	notService     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.serviceBlock$`)
 	notServices    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into map\[string\]yaml\.Node$`)
@@ -76,6 +84,9 @@ func plainMessage(msg string) string {
 	msg = alreadySet.ReplaceAllString(msg, `$1: setting "$2" is already set`)
 	msg = notSettings.ReplaceAllString(msg, `$1: x-tandem must be a block of settings`)
 	msg = notRollback.ReplaceAllString(msg, `$1: rollback must be a block of settings, such as auto: false`)
+	msg = notNotify.ReplaceAllString(msg, `$1: notify must be a block of settings`)
+	msg = notSlack.ReplaceAllString(msg, `$1: notify.slack must be a block of settings`)
+	msg = notTelegram.ReplaceAllString(msg, `$1: notify.telegram must be a block of settings`)
 	msg = notService.ReplaceAllString(msg, `$1: must be a block of settings, not a list or plain text`)
 	msg = notServices.ReplaceAllString(msg, `$1: services must be a block of services`)
 	msg = badMapKey.ReplaceAllString(msg, `a setting name must be text`)
@@ -155,6 +166,9 @@ func Load(path string) (*Config, error) {
 	rollback, rollbackProblems := readRollback(env, s, bake)
 	config.Rollback = rollback
 	problems = append(problems, rollbackProblems...)
+	notify, notifyProblems := readNotify(env, &s.Notify)
+	config.Notify = notify
+	problems = append(problems, notifyProblems...)
 
 	// A value that could not be read would look missing, so skip these checks.
 	if allRead && serverErr == nil && config.Server == "" {
@@ -193,6 +207,22 @@ func checkSections(data []byte, file *composeFile) []error {
 			line := keyLine(document.Content[0], section.name, section.value)
 			problems = append(problems, fmt.Errorf("line %d: %s is not supported yet", line, section.name))
 		}
+	}
+	return problems
+}
+
+// unknownSettings lists the settings in a block that Tandem does not know.
+func unknownSettings(unknown map[string]yaml.Node, block string) []error {
+	var problems []error
+	// Sorted, because Go's map order is random.
+	for _, name := range slices.Sorted(maps.Keys(unknown)) {
+		line := unknown[name].Line
+		// {webhook_url:https://...} is read as one name, which can hold a secret.
+		if strings.Contains(name, ":") {
+			problems = append(problems, fmt.Errorf(`line %d: a setting in %s needs a space after its ":"`, line, block))
+			continue
+		}
+		problems = append(problems, fmt.Errorf("line %d: unknown setting %q in %s", line, name, block))
 	}
 	return problems
 }
