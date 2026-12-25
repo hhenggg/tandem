@@ -1,0 +1,37 @@
+# Traefik receives every request to the server and passes it on to the apps.
+name: tandem-traefik
+services:
+  traefik:
+    image: traefik:v3.8.3
+    container_name: tandem-traefik
+    restart: unless-stopped
+    command:
+      - --entryPoints.web.address=:80
+      - --entryPoints.websecure.address=:443
+      - --providers.file.directory=/routes
+      # The default of 2s would delay every switch and rollback.
+      - --providers.providersThrottleDuration=200ms
+      - --ping=true
+      - --global.checkNewVersion=false
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping=true"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # Tandem writes a file here for each app. Traefik gets no access to Docker,
+      # which would amount to root on the server.
+      - /var/lib/tandem/traefik/routes:/routes:ro
+    networks:
+      edge:
+        # Without this, attaching another network can make Docker publish the
+        # ports again, which drops requests.
+        gw_priority: 100
+networks:
+  edge:
+    name: tandem-edge

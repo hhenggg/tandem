@@ -13,7 +13,7 @@ func newInitCmd() *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Get your server ready (checks it and installs Docker)",
+		Short: "Get your server ready (checks it, installs Docker and starts Traefik)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := findComposeFile(path)
@@ -52,7 +52,13 @@ func newInitCmd() *cobra.Command {
 					return errors.New("docker is still not found after installing it")
 				}
 			}
-			_, err = fmt.Fprintf(out, "The server is ready: Docker %s, and ports 80 and 443 are free.\n", version)
+			if _, err := fmt.Fprintln(out, "Making sure Traefik is running..."); err != nil {
+				return err
+			}
+			if err := server.StartTraefik(cfg.Server); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "The server is ready: Docker %s and Traefik are running.\n", version)
 			return err
 		},
 	}

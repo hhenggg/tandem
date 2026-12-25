@@ -1,6 +1,9 @@
 package server
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCheck(t *testing.T) {
 	const (
@@ -10,6 +13,9 @@ func TestCheck(t *testing.T) {
 			`LISTEN 0      4096   [::]:80 [::]:* users:(("nginx",pid=1857,fd=4))` + "\n"
 		caddy    = `LISTEN 0      4096   *:443 *:* users:(("caddy",pid=900,fd=7))` + "\n"
 		noName   = "LISTEN 0      4096   127.0.0.1:443 0.0.0.0:*\n"
+		running  = ready + "traefik running\n"
+		proxy80  = `LISTEN 0      4096   0.0.0.0:80 0.0.0.0:* users:(("docker-proxy",pid=2001,fd=7))` + "\n"
+		proxy443 = `LISTEN 0      4096   [::]:443 [::]:* users:(("docker-proxy",pid=2002,fd=7))` + "\n"
 		problems = "problems on my-server:\n"
 		debian   = "docker is not installed, and Tandem can install it only on Ubuntu. See https://docs.docker.com/engine/install/"
 		tooOld   = " is too old, Tandem needs 28 or newer. Upgrade it first"
@@ -28,6 +34,9 @@ func TestCheck(t *testing.T) {
 		{"old with suffix", ubuntu + "docker 20.10.24+dfsg1\n", "", problems + "docker 20.10.24+dfsg1" + tooOld},
 		{"both ports", ready + caddy + nginx, "", problems + "port 80 is already used by nginx\nport 443 is already used by caddy"},
 		{"no process name", ready + noName, "", problems + "port 443 is already used"},
+		{"our Traefik", running + proxy80 + proxy443, "29.9.3", ""},
+		{"another container", ready + proxy80, "", problems + "port 80 is already used by docker-proxy"},
+		{"our Traefik and nginx", running + proxy80 + strings.ReplaceAll(nginx, ":80 ", ":443 "), "", problems + "port 443 is already used by nginx"},
 		{"unreadable version", ubuntu + "docker \n", "", problems + `cannot read the Docker version ""`},
 		{"several", "system debian\n" + nginx + noName, "", problems + debian + "\nport 80 is already used by nginx\nport 443 is already used"},
 	}

@@ -11,7 +11,7 @@ import (
 // minDocker is the oldest major version of Docker that Tandem works with.
 const minDocker = 28
 
-// scriptStart begins both scripts. run runs a command as root. It is a function
+// scriptStart begins every script. run runs a command as root. It is a function
 // because zsh, unlike sh, does not split a variable such as $sudo into words.
 const scriptStart = `set -e
 run() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
@@ -25,6 +25,7 @@ echo "system $ID"
 if command -v docker >/dev/null; then
 	version=$(run docker version --format '{{.Server.Version}}')
 	echo "docker $version"
+	run docker ps --filter 'name=^tandem-traefik$' --format 'traefik {{.State}}'
 fi
 run ss -Hltnp '( sport = :80 or sport = :443 )'
 `
@@ -65,6 +66,7 @@ func Check(address string) (string, error) {
 
 	var system, version string
 	installed := false
+	traefik := false            // whether Tandem's own Traefik runs
 	used := map[string]string{} // port -> process name, "" when not known
 	for line := range strings.SplitSeq(out, "\n") {
 		first, rest, _ := strings.Cut(line, " ")
@@ -73,6 +75,8 @@ func Check(address string) (string, error) {
 			system = rest
 		case "docker":
 			version, installed = rest, true
+		case "traefik":
+			traefik = true
 		case "LISTEN":
 			// The fourth field is the local address, such as 0.0.0.0:80 or [::]:80.
 			fields := strings.Fields(line)
@@ -103,7 +107,8 @@ func Check(address string) (string, error) {
 	}
 	for _, port := range []string{"80", "443"} {
 		process, busy := used[port]
-		if !busy {
+		// Docker holds the ports of a container through docker-proxy.
+		if !busy || (traefik && process == "docker-proxy") {
 			continue
 		}
 		if process != "" {

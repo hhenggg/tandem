@@ -237,12 +237,17 @@ tandem init
 does, connects to `server`, and then checks that:
 
 - Docker is version 28 or newer.
-- Ports 80 and 443 are free.
+- Ports 80 and 443 are free, or already used by Tandem's Traefik.
 
 When Docker is missing and the server runs Ubuntu, `tandem init` installs it from
 [Docker's own package source](https://docs.docker.com/engine/install/ubuntu/).
 It installs nothing when a port is busy, and it stops instead of removing
 packages that you have. An older Docker is never upgraded for you.
+
+Then it starts [Traefik](https://traefik.io/traefik/), which receives every
+request to the server and passes it on to your apps. Traefik starts again by
+itself after a reboot, and its files are in `/var/lib/tandem/traefik` on the
+server. It does not set up HTTPS certificates yet.
 
 The user must be `root`, or able to use `sudo` without a password. Running
 `tandem init` twice is fine. It takes `-f` too.
