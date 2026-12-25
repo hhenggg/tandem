@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/hhenggg/tandem/internal/config"
@@ -12,7 +13,7 @@ func newInitCmd() *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Get your server ready (only connects to it for now)",
+		Short: "Get your server ready (checks it and installs Docker)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := findComposeFile(path)
@@ -32,11 +33,26 @@ func newInitCmd() *cobra.Command {
 			if _, err := fmt.Fprintf(out, "Connecting to %s...\n", cfg.Server); err != nil {
 				return err
 			}
-			// true does nothing, so this only tests the connection.
-			if _, err := server.Run(cfg.Server, "true"); err != nil {
+			version, err := server.Check(cfg.Server)
+			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(out, "Connected.")
+			if version == "" {
+				if _, err := fmt.Fprintln(out, "Docker is not installed. Installing it, which can take a few minutes..."); err != nil {
+					return err
+				}
+				if err := server.InstallDocker(cfg.Server); err != nil {
+					return err
+				}
+				version, err = server.Check(cfg.Server)
+				if err != nil {
+					return err
+				}
+				if version == "" {
+					return errors.New("docker is still not found after installing it")
+				}
+			}
+			_, err = fmt.Fprintf(out, "The server is ready: Docker %s, and ports 80 and 443 are free.\n", version)
 			return err
 		},
 	}

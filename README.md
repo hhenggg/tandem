@@ -6,7 +6,7 @@ the old one, move traffic over, and roll back automatically if real requests
 start failing.
 
 > **Status: early development, not usable yet.** The command can only check a
-> compose file and connect to your server so far. It cannot deploy anything.
+> compose file and get your server ready so far. It cannot deploy anything.
 
 ## Check a compose file
 
@@ -233,9 +233,19 @@ Do not commit `.env`, since it can hold secrets. Add it to `.gitignore`.
 tandem init
 ```
 
-`tandem init` will get your server ready. For now it checks the compose file as
-`validate` does, connects to `server` and runs `true`, so it changes nothing on
-the server. It takes `-f` too.
+`tandem init` gets your server ready. It checks the compose file as `validate`
+does, connects to `server`, and then checks that:
+
+- Docker is version 28 or newer.
+- Ports 80 and 443 are free.
+
+When Docker is missing and the server runs Ubuntu, `tandem init` installs it from
+[Docker's own package source](https://docs.docker.com/engine/install/ubuntu/).
+It installs nothing when a port is busy, and it stops instead of removing
+packages that you have. An older Docker is never upgraded for you.
+
+The user must be `root`, or able to use `sudo` without a password. Running
+`tandem init` twice is fine. It takes `-f` too.
 
 It uses your computer's own `ssh`, so your `~/.ssh/config` works. To use a
 certain key, give the server a name there:
