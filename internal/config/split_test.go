@@ -295,9 +295,6 @@ func TestLoadDockerPlaceholders(t *testing.T) {
 			notSet("5", "services.one.image", "TANDEM_TEST_A")},
 		{"merge", "x-a: &a\n  image: $TANDEM_TEST_A\nservices:\n  web:\n    <<: [*a]",
 			notSet("5", "services.web.image", "TANDEM_TEST_A")},
-		{"anchor holding itself", "services: {}\n---\nvolumes: &v\n  a: *v\n  b: $TANDEM_TEST_A",
-			notSet("8", "volumes.b", "TANDEM_TEST_A")},
-		{"second document", "services: {}\n---\nname: $TANDEM_TEST_A", notSet("6", "name", "TANDEM_TEST_A")},
 		{"not valid", "name: ${TANDEM_TEST_A", "line 4: name has a placeholder that is not valid, use ${NAME} or ${NAME:-default}, or $$ for a dollar sign"},
 		{"unused template", "x-a: $TANDEM_TEST_A\nservices:\n  web: {x-b: $TANDEM_TEST_B}", ""},
 	}
@@ -321,5 +318,37 @@ func TestLoadAnchorHoldingItself(t *testing.T) {
 	_, err := Load(writeCompose(t, top+"volumes: &v\n  a: *v"))
 	if err == nil || !strings.Contains(err.Error(), "contains itself") {
 		t.Errorf("got error %v, want the anchor to be rejected", err)
+	}
+}
+
+// This one is not rejected early, so the placeholder check must not loop on it.
+func TestLoadServicesHoldingThemselves(t *testing.T) {
+	_, err := Load(writeCompose(t, top+"services: &s\n  web: *s"))
+	if err == nil || !strings.Contains(err.Error(), "contains itself") {
+		t.Errorf("got error %v, want the anchor to be rejected", err)
+	}
+}
+
+func TestLoadOneDocument(t *testing.T) {
+	second := func(line string) string {
+		return "line " + line + ": only one YAML document is supported"
+	}
+	tests := []struct {
+		name    string
+		content string
+		wantErr string // without the "problems in <path>:" line
+	}{
+		{"leading marker", "---\n" + top, ""},
+		{"second document", top + "---\nservices: {}", second("4")},
+		{"x-tandem only in the second", "services: {}\n---\n" + top, second("2")},
+		{"trailing marker", top + "---\n", second("4")},
+		{"comment before the marker", top + "# more\n---\nname: a", second("5")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := loadProblems(t, tt.content); got != tt.wantErr {
+				t.Errorf("got error %q, want %q", got, tt.wantErr)
+			}
+		})
 	}
 }

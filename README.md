@@ -21,6 +21,13 @@ x-tandem:
   tls_email: you@example.com # optional
   bake: 5m # optional
   drain: 30s # optional
+  rollback: # optional
+    auto: true
+    fail_error_rate: 5%
+    instant_error_rate: 10%
+    max_latency_increase: 1.5x
+    failed_checks: 3
+    min_requests: 20
 ```
 
 `app` can use only lower case letters, numbers, `-` and `_`, and must start with
@@ -33,8 +40,35 @@ a letter or number, as Docker requires for a project name.
 | `drain` | How long the old version gets to finish its open requests | `30s` |
 
 `bake` and `drain` take a duration with a unit, such as `30s`, `5m` or
-`1m30s`, and cannot be negative. These three settings are only checked for now,
-since Tandem cannot deploy yet.
+`1m30s`, and cannot be negative.
+
+`rollback` decides when a new version is rolled back. Tandem will check it every
+30 seconds during `bake`.
+
+| Setting in `rollback` | Meaning | Default |
+| --- | --- | --- |
+| `auto` | Whether to roll back automatically, `true` or `false` | `true` |
+| `fail_error_rate` | The share of failing requests that makes a check fail | `5%` |
+| `instant_error_rate` | The share of failing requests that rolls back at once | `10%` |
+| `max_latency_increase` | How many times slower than before makes a check fail | `1.5x` |
+| `failed_checks` | How many checks in a row must fail before a rollback | `3` |
+| `min_requests` | With fewer requests, a check does not judge errors or speed | `20` |
+
+The rules:
+
+- The error rates need a `%`, and are above `0%` and up to `100%`.
+- `max_latency_increase` needs an `x`, and is above `1x`.
+- `failed_checks` and `min_requests` are whole numbers, `1` or more.
+- `instant_error_rate` must be higher than `fail_error_rate`.
+- A setting that is left out or empty keeps its default.
+- With `auto: true`, `bake` must be long enough for `failed_checks` checks, one
+  every 30 seconds. A `bake` of `0s` means the new version is not watched.
+
+`tls_email`, `bake`, `drain` and `rollback` are only checked for now, since
+Tandem cannot deploy yet.
+
+A compose file can hold only one YAML document. A `---` at the very start is
+fine.
 
 The command reads `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
 `docker-compose.yml` from the current folder, whichever it finds first. Use `-f`

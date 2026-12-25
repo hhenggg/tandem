@@ -174,16 +174,13 @@ func (env environment) checkPlaceholders(data []byte) []error {
 		}
 	}
 
-	// A file can hold several YAML documents. A broken one ends the loop, and is
-	// reported when Docker's library reads the file.
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	for {
-		var document yaml.Node
-		if decoder.Decode(&document) != nil {
-			return problems
-		}
-		walk(&document, "")
+	// Load allows only one YAML document, and has already reported broken YAML.
+	var document yaml.Node
+	if yaml.Unmarshal(data, &document) != nil {
+		return nil
 	}
+	walk(&document, "")
+	return problems
 }
 
 // expanded fills in a value from Docker's own settings when it is text. Its

@@ -37,6 +37,7 @@ services:
 		Server:   "deploy@203.0.113.10",
 		Bake:     5 * time.Minute,
 		Drain:    30 * time.Second,
+		Rollback: defaultRollback,
 		Services: map[string]Service{"web": {}},
 	}
 	if !reflect.DeepEqual(*got, want) {
@@ -165,7 +166,7 @@ func TestLoadOptionalSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := Config{App: "a", Server: "s", TLSEmail: tt.wantEmail, Bake: tt.wantBake, Drain: tt.wantDrain, Services: map[string]Service{}}
+			want := Config{App: "a", Server: "s", TLSEmail: tt.wantEmail, Bake: tt.wantBake, Drain: tt.wantDrain, Rollback: defaultRollback, Services: map[string]Service{}}
 			if !reflect.DeepEqual(*got, want) {
 				t.Errorf("got %+v, want %+v", *got, want)
 			}

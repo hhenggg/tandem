@@ -25,8 +25,9 @@ type Config struct {
 	App      string
 	Server   string
 	TLSEmail string
-	Bake     time.Duration      // how long to watch the new version before the old one is removed
-	Drain    time.Duration      // how long the old version gets to finish its open requests
+	Bake     time.Duration // how long to watch the new version before the old one is removed
+	Drain    time.Duration // how long the old version gets to finish its open requests
+	Rollback Rollback
 	Services map[string]Service // every service by name, with or without x-tandem
 }
 
@@ -38,6 +39,7 @@ type settings struct {
 	TLSEmail yaml.Node `yaml:"tls_email"`
 	Bake     yaml.Node `yaml:"bake"`
 	Drain    yaml.Node `yaml:"drain"`
+	Rollback yaml.Node `yaml:"rollback"`
 }
 
 // composeFile lists the parts of a compose file that Tandem reads.
@@ -59,6 +61,7 @@ var (
 	unknownSetting = regexp.MustCompile(`(?s)^(line \d+): field (.+) not found in type config\.settings$`)
 	notSettings    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.(settings|serviceSettings)$`)
 	notFile        = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.composeFile$`)
+	notRollback    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.rollbackSettings$`)
 	notTextKey     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into string$`)
 	notService     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.serviceBlock$`)
 	notServices    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into map\[string\]yaml\.Node$`)
@@ -72,6 +75,7 @@ func plainMessage(msg string) string {
 	msg = unknownSetting.ReplaceAllString(msg, `$1: unknown setting "$2" in x-tandem`)
 	msg = alreadySet.ReplaceAllString(msg, `$1: setting "$2" is already set`)
 	msg = notSettings.ReplaceAllString(msg, `$1: x-tandem must be a block of settings`)
+	msg = notRollback.ReplaceAllString(msg, `$1: rollback must be a block of settings, such as auto: false`)
 	msg = notService.ReplaceAllString(msg, `$1: must be a block of settings, not a list or plain text`)
 	msg = notServices.ReplaceAllString(msg, `$1: services must be a block of services`)
 	msg = badMapKey.ReplaceAllString(msg, `a setting name must be text`)
@@ -106,6 +110,14 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
+	// Docker merges every YAML document, but Load reads settings only from the
+	// first. A broken second one is left to Docker's library to report.
+	var second yaml.Node
+	if decoder.Decode(&second) == nil {
+		problems = append(problems, fmt.Errorf("line %d: only one YAML document is supported", second.Line))
+		allRead = false // its settings are unread
+	}
+
 	if file.Tandem == nil {
 		if allRead {
 			return nil, fmt.Errorf("no x-tandem block found in %s", path)
@@ -130,11 +142,19 @@ func Load(path string) (*Config, error) {
 		appErr = fmt.Errorf("line %d: app must use only lower case letters, numbers, - and _, and start with a letter or number", s.App.Line)
 	}
 	serverErr := readText(env, &s.Server, "server", &config.Server)
+	bakeErr := readDuration(env, &s.Bake, "bake", &config.Bake)
 	// errors.Join below drops the nil ones.
 	problems = append(problems, appErr, serverErr,
 		readText(env, &s.TLSEmail, "tls_email", &config.TLSEmail),
-		readDuration(env, &s.Bake, "bake", &config.Bake),
+		bakeErr,
 		readDuration(env, &s.Drain, "drain", &config.Drain))
+	bake := config.Bake
+	if bakeErr != nil || !allRead {
+		bake = 0 // a bake that could not be read is not called too short
+	}
+	rollback, rollbackProblems := readRollback(env, s, bake)
+	config.Rollback = rollback
+	problems = append(problems, rollbackProblems...)
 
 	// A value that could not be read would look missing, so skip these checks.
 	if allRead && serverErr == nil && config.Server == "" {

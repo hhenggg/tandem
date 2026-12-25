@@ -178,6 +178,7 @@ TANDEM_TEST_TAG=v2
 		TLSEmail: "a@example.com",
 		Bake:     10 * time.Minute,
 		Drain:    30 * time.Second,
+		Rollback: defaultRollback,
 		Services: map[string]Service{"web": {Route: "app.example.com", Port: 3000, HealthPath: "/health", Role: "stateful"}},
 	}
 	if !reflect.DeepEqual(*got, want) {
