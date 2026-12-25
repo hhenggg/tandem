@@ -28,8 +28,7 @@ plus a small script while a new release is watched.
 
 ## Requirements
 
-- **Your computer:** macOS or Linux, with `ssh`. To build Tandem, Go 1.27.4 or
-  newer.
+- **Your computer:** macOS or Linux, with `ssh`.
 - **Your server:** Ubuntu, or another Linux with systemd, `curl` and Docker 28
   or newer. Ports 80 and 443 must be free. You log in with an SSH key, as
   `root` or as a user with `sudo` without a password.
@@ -37,7 +36,17 @@ plus a small script while a new release is watched.
 
 ## Install
 
-There are no downloads yet. Build it from source:
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install hhenggg/tap/tandem
+```
+
+Use the full name. Homebrew also has an unrelated app called `tandem`.
+
+You can also download it from the
+[releases page](https://github.com/hhenggg/tandem/releases), or build it from
+source with Go 1.27.4 or newer:
 
 ```sh
 git clone https://github.com/hhenggg/tandem.git
