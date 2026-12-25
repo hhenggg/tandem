@@ -72,6 +72,47 @@ The rules:
 
 These settings are only checked for now.
 
+### Placeholders
+
+An `x-tandem` value can use `${NAME}`. Tandem fills it in from your terminal's
+environment, or from a `.env` file next to the compose file:
+
+```yaml
+x-tandem:
+  app: shop
+  server: ${SERVER}
+  bake: ${BAKE:-5m}
+services:
+  web:
+    image: shop:v2
+    x-tandem: {route: "${DOMAIN}", port: 3000, health_path: /health}
+```
+
+```sh
+# .env
+SERVER=deploy@203.0.113.10
+DOMAIN=app.example.com
+```
+
+Placeholders and `.env` work as they do in Docker Compose:
+
+- The terminal wins over `.env`, so `DOMAIN=test.example.com tandem validate`
+  uses that domain.
+- `$NAME`, `${NAME:-default}`, `${NAME-default}`, `${NAME:?message}`,
+  `${NAME?message}`, `${NAME:+other}`, `${NAME+other}` and nesting work.
+- A value in `.env` can use other variables. Put it in single quotes to keep a
+  `$` as it is.
+- A variable that is set but empty is allowed, and leaves the setting empty.
+- Write `$$` for a dollar sign.
+- Inside `{ }`, put quotes around a placeholder, as in `"${DOMAIN}"`. YAML
+  needs them.
+
+Unlike Docker, Tandem reports an error for a `${NAME}` that is not set, instead
+of leaving it blank. Inside a default, as in `${A:-${B}}`, it is left blank.
+Tandem only fills in `x-tandem` values, not setting names.
+
+Do not commit `.env`, since it can hold secrets. Add it to `.gitignore`.
+
 ## Build and test
 
 You need Go 1.27.4 or newer.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"time"
 
@@ -109,15 +110,22 @@ func Load(path string) (*Config, error) {
 		file.Tandem = &settings{}
 	}
 
+	// Docker reads .env from the compose file's folder too.
+	env, err := readEnvFile(filepath.Join(filepath.Dir(path), ".env"))
+	if err != nil {
+		// Stop here: values after a bad line would wrongly be called not set.
+		return nil, err
+	}
+
 	s := file.Tandem
 	config := &Config{Bake: defaultBake, Drain: defaultDrain}
-	appErr := readText(&s.App, "app", &config.App)
-	serverErr := readText(&s.Server, "server", &config.Server)
+	appErr := readText(env, &s.App, "app", &config.App)
+	serverErr := readText(env, &s.Server, "server", &config.Server)
 	// errors.Join below drops the nil ones.
 	problems = append(problems, appErr, serverErr,
-		readText(&s.TLSEmail, "tls_email", &config.TLSEmail),
-		readDuration(&s.Bake, "bake", &config.Bake),
-		readDuration(&s.Drain, "drain", &config.Drain))
+		readText(env, &s.TLSEmail, "tls_email", &config.TLSEmail),
+		readDuration(env, &s.Bake, "bake", &config.Bake),
+		readDuration(env, &s.Drain, "drain", &config.Drain))
 
 	// A value that could not be read would look missing, so skip these checks.
 	if allRead && serverErr == nil && config.Server == "" {
@@ -126,7 +134,7 @@ func Load(path string) (*Config, error) {
 	if allRead && appErr == nil && config.App == "" {
 		problems = append(problems, errors.New("no app config found in x-tandem"))
 	}
-	services, serviceProblems := readServices(&file.Services)
+	services, serviceProblems := readServices(env, &file.Services)
 	config.Services = services
 	problems = append(problems, serviceProblems...)
 	if err := errors.Join(problems...); err != nil {
@@ -136,9 +144,13 @@ func Load(path string) (*Config, error) {
 	return config, nil
 }
 
-// readText decodes node into value. A setting that is left out or empty keeps
-// the value it already has.
-func readText(node *yaml.Node, name string, value *string) error {
+// readText fills in node's placeholders and decodes it into value. A setting
+// that is left out or empty keeps the value it already has.
+func readText(env environment, node *yaml.Node, name string, value *string) error {
+	node, err := env.fill(node, name)
+	if err != nil {
+		return err
+	}
 	if err := node.Decode(value); err != nil {
 		return fmt.Errorf("line %d: %s must be text", node.Line, name)
 	}
@@ -146,7 +158,11 @@ func readText(node *yaml.Node, name string, value *string) error {
 }
 
 // readDuration is readText for durations, which must not be negative.
-func readDuration(node *yaml.Node, name string, value *time.Duration) error {
+func readDuration(env environment, node *yaml.Node, name string, value *time.Duration) error {
+	node, err := env.fill(node, name)
+	if err != nil {
+		return err
+	}
 	if err := node.Decode(value); err != nil {
 		return fmt.Errorf("line %d: %s must be a duration such as 5m or 30s", node.Line, name)
 	}

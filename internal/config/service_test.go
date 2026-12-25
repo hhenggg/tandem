@@ -210,7 +210,7 @@ line 11: service db: unknown setting "prot" in x-tandem
 line 11: service db: role must be stateful, or left out
 line 12: service mail: must be a block of settings, not a list or plain text
 line 6: service web: build is not supported, use a ready-made image instead
-line 7: service web: route app.example.com is already used by service api`
+line 7: service web: route is already used by service api`
 
 	// Repeat, because a random map order would only fail some of the time.
 	for range 20 {

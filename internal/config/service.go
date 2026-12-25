@@ -42,7 +42,7 @@ type serviceBlock struct {
 var domain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
 
 // readServices reads every service in the services block.
-func readServices(node *yaml.Node) (map[string]Service, []error) {
+func readServices(env environment, node *yaml.Node) (map[string]Service, []error) {
 	var blocks map[string]yaml.Node
 	problems := decodeProblems(node.Decode(&blocks), "")
 
@@ -51,7 +51,7 @@ func readServices(node *yaml.Node) (map[string]Service, []error) {
 	// Sorted, because Go's map order is random.
 	for _, name := range slices.Sorted(maps.Keys(blocks)) {
 		block := blocks[name]
-		service, serviceProblems := readService(name, &block, usedBy)
+		service, serviceProblems := readService(env, name, &block, usedBy)
 		services[name] = service
 		problems = append(problems, serviceProblems...)
 	}
@@ -59,7 +59,7 @@ func readServices(node *yaml.Node) (map[string]Service, []error) {
 }
 
 // readService reads one service and records its domain in usedBy.
-func readService(name string, node *yaml.Node, usedBy map[string]string) (Service, []error) {
+func readService(env environment, name string, node *yaml.Node, usedBy map[string]string) (Service, []error) {
 	var block serviceBlock
 	err := node.Decode(&block)
 	problems := decodeProblems(err, "service "+name+": ")
@@ -74,12 +74,13 @@ func readService(name string, node *yaml.Node, usedBy map[string]string) (Servic
 		problems = append(problems, fmt.Errorf("line %d: service %s: unknown setting %q in x-tandem", line, name, setting))
 	}
 
-	service, settingProblems := readServiceSettings(name, &block, err == nil)
+	service, settingProblems := readServiceSettings(env, name, &block, err == nil)
 	problems = append(problems, settingProblems...)
 
 	if service.Route != "" {
 		if other, used := usedBy[service.Route]; used {
-			problems = append(problems, fmt.Errorf("line %d: service %s: route %s is already used by service %s", block.Tandem.Route.Line, name, service.Route, other))
+			// The domain is not shown, as it may come from a placeholder.
+			problems = append(problems, fmt.Errorf("line %d: service %s: route is already used by service %s", block.Tandem.Route.Line, name, other))
 		} else {
 			usedBy[service.Route] = name
 		}
@@ -105,13 +106,13 @@ func keyLine(block *yaml.Node, key string, value *yaml.Node) int {
 
 // readServiceSettings reads the x-tandem values and checks that a routed service
 // has what it needs. allRead is false when part of the block could not be read.
-func readServiceSettings(name string, block *serviceBlock, allRead bool) (Service, []error) {
+func readServiceSettings(env environment, name string, block *serviceBlock, allRead bool) (Service, []error) {
 	var service Service
 	settings := &block.Tandem
-	routeErr := readRoute(&settings.Route, "service "+name+": route", &service.Route)
-	portErr := readPort(&settings.Port, "service "+name+": port", &service.Port)
-	healthErr := readHealthPath(&settings.HealthPath, "service "+name+": health_path", &service.HealthPath)
-	roleErr := readRole(&settings.Role, "service "+name+": role", &service.Role)
+	routeErr := readRoute(env, &settings.Route, "service "+name+": route", &service.Route)
+	portErr := readPort(env, &settings.Port, "service "+name+": port", &service.Port)
+	healthErr := readHealthPath(env, &settings.HealthPath, "service "+name+": health_path", &service.HealthPath)
+	roleErr := readRole(env, &settings.Role, "service "+name+": role", &service.Role)
 	// Some of these are nil. errors.Join in Load drops those.
 	problems := []error{routeErr, portErr, healthErr, roleErr}
 
@@ -124,16 +125,16 @@ func readServiceSettings(name string, block *serviceBlock, allRead bool) (Servic
 	if portErr == nil && service.Port == 0 {
 		problems = append(problems, fmt.Errorf("line %d: service %s: a route needs a port", settings.Route.Line, name))
 	}
-	if healthErr == nil && service.HealthPath == "" && !hasHealthcheck(block.Healthcheck) {
+	if healthErr == nil && service.HealthPath == "" && !hasHealthcheck(env, block.Healthcheck) {
 		problems = append(problems, fmt.Errorf("line %d: service %s: a route needs a health_path or a Docker healthcheck", settings.Route.Line, name))
 	}
 	return service, problems
 }
 
 // readRoute is readText for domains.
-func readRoute(node *yaml.Node, name string, value *string) error {
+func readRoute(env environment, node *yaml.Node, name string, value *string) error {
 	var text string
-	if err := readText(node, name, &text); err != nil {
+	if err := readText(env, node, name, &text); err != nil {
 		return err
 	}
 	text = strings.ToLower(text) // domains ignore case
@@ -145,10 +146,19 @@ func readRoute(node *yaml.Node, name string, value *string) error {
 }
 
 // readPort is readText for port numbers.
-func readPort(node *yaml.Node, name string, value *int) error {
+func readPort(env environment, node *yaml.Node, name string, value *int) error {
+	filled, err := env.fill(node, name)
+	if err != nil {
+		return err
+	}
+	if filled != node {
+		// Without the text mark YAML reads the value as if written in the file,
+		// so "${PORT}" can be a number.
+		filled.Tag = ""
+	}
 	// Decoding into an int would silently turn 80.5 into 80.
 	var decoded any
-	err := node.Decode(&decoded)
+	err = filled.Decode(&decoded)
 	if err == nil && (decoded == nil || decoded == "") {
 		return nil
 	}
@@ -161,9 +171,9 @@ func readPort(node *yaml.Node, name string, value *int) error {
 }
 
 // readHealthPath is readText for URL paths.
-func readHealthPath(node *yaml.Node, name string, value *string) error {
+func readHealthPath(env environment, node *yaml.Node, name string, value *string) error {
 	var text string
-	if err := readText(node, name, &text); err != nil {
+	if err := readText(env, node, name, &text); err != nil {
 		return err
 	}
 	if text != "" && !strings.HasPrefix(text, "/") {
@@ -174,9 +184,9 @@ func readHealthPath(node *yaml.Node, name string, value *string) error {
 }
 
 // readRole is readText for the role.
-func readRole(node *yaml.Node, name string, value *string) error {
+func readRole(env environment, node *yaml.Node, name string, value *string) error {
 	var text string
-	if err := readText(node, name, &text); err != nil {
+	if err := readText(env, node, name, &text); err != nil {
 		return err
 	}
 	if text != "" && text != "stateful" {
@@ -188,20 +198,21 @@ func readRole(node *yaml.Node, name string, value *string) error {
 
 // hasHealthcheck reports whether a service's healthcheck setting defines a test.
 // Without a test Docker uses the image's own check, which we cannot see.
-func hasHealthcheck(value any) bool {
+func hasHealthcheck(env environment, value any) bool {
 	check, ok := value.(map[string]any)
 	if !ok {
 		return false
 	}
-	// Docker accepts all three.
-	if disable := check["disable"]; disable == true || disable == "true" || disable == "yes" {
+	// Docker fills in placeholders here too, and accepts all of these.
+	switch strings.ToLower(fmt.Sprint(env.expanded(check["disable"]))) {
+	case "true", "yes", "y", "on":
 		return false
 	}
 	switch test := check["test"].(type) {
 	case string:
-		return test != ""
+		return env.expanded(test) != ""
 	case []any:
-		return len(test) > 0 && test[0] != "NONE"
+		return len(test) > 0 && env.expanded(test[0]) != "NONE"
 	}
 	return false
 }
