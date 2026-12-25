@@ -221,13 +221,13 @@ services:
 func TestLoadPlaceholderStaysText(t *testing.T) {
 	for _, value := range []string{"a: [b]", "x # y", "null"} {
 		t.Run(value, func(t *testing.T) {
-			t.Setenv("TANDEM_TEST_EMAIL", value)
-			got, err := Load(writeCompose(t, "x-tandem:\n  app: a\n  server: s\n  tls_email: ${TANDEM_TEST_EMAIL}"))
+			t.Setenv("TANDEM_TEST_SERVER", value)
+			got, err := Load(writeCompose(t, "x-tandem:\n  app: a\n  server: ${TANDEM_TEST_SERVER}"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.TLSEmail != value {
-				t.Errorf("got tls_email %q, want %q", got.TLSEmail, value)
+			if got.Server != value {
+				t.Errorf("got server %q, want %q", got.Server, value)
 			}
 		})
 	}

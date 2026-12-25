@@ -104,7 +104,6 @@ func TestLoadNotifyErrors(t *testing.T) {
 		{"typed hook", "notify: {slack: {webhook_url: " + testHook + "}}", "line 4: " + hookSecret},
 		{"typed bad hook", "notify: {slack: {webhook_url: hunter2}}", "line 4: " + hookSecret},
 		{"typed token", `notify: {telegram: {bot_token: "` + testToken + `", chat_id: 1}}`, "line 4: " + tokenSecret},
-		{"typed hook in an anchor", "tls_email: &hook " + testHook + "\n  notify:\n    slack: {webhook_url: *hook}", "line 6: " + hookSecret},
 		{"unset placeholder", `notify: {slack: {webhook_url: "${TANDEM_TEST_NONE}"}}`, "line 4: notify.slack.webhook_url uses ${TANDEM_TEST_NONE}, but TANDEM_TEST_NONE is not set"},
 		{"only token", "notify:\n    telegram:\n      bot_token: ${TANDEM_TEST_TOKEN}\n      chat_id:", "line 6: " + both},
 		{"only chat id", "notify:\n    telegram:\n      chat_id: 1", "line 6: " + both},
@@ -132,5 +131,14 @@ line 10: ` + tokenFormat},
 				}
 			}
 		})
+	}
+}
+
+// An alias must not hide a secret that is typed into the file.
+func TestLoadNotifyTypedSecretInAnchor(t *testing.T) {
+	got := loadProblems(t, "x-hook: &hook "+testHook+"\nx-tandem:\n  app: a\n  server: s\n  notify:\n    slack: {webhook_url: *hook}")
+	want := "line 6: notify.slack.webhook_url is a secret, use a placeholder such as ${SLACK_WEBHOOK_URL}"
+	if got != want {
+		t.Errorf("got error %q, want %q", got, want)
 	}
 }

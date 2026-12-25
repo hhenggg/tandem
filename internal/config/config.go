@@ -61,6 +61,10 @@ type composeFile struct {
 // appName matches the names Docker accepts for a project.
 var appName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
+// emailAddress allows only plain characters, because tls_email is written into a
+// YAML file and a shell script on the server.
+var emailAddress = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+
 // These match the YAML library's messages that name Go types.
 var (
 	unknownSetting = regexp.MustCompile(`(?s)^(line \d+): field (.+) not found in type config\.settings$`)
@@ -157,10 +161,14 @@ func Load(path string) (*Config, error) {
 		// ssh could read it as an option. It may come from a placeholder, so it is not shown.
 		serverErr = fmt.Errorf("line %d: server must be an address such as deploy@203.0.113.10", s.Server.Line)
 	}
+	emailErr := readText(env, &s.TLSEmail, "tls_email", &config.TLSEmail)
+	if emailErr == nil && config.TLSEmail != "" && !emailAddress.MatchString(config.TLSEmail) {
+		// The value is not shown, as it may come from a placeholder.
+		emailErr = fmt.Errorf("line %d: tls_email must be an email address such as you@example.com", s.TLSEmail.Line)
+	}
 	bakeErr := readDuration(env, &s.Bake, "bake", &config.Bake)
 	// errors.Join below drops the nil ones.
-	problems = append(problems, appErr, serverErr,
-		readText(env, &s.TLSEmail, "tls_email", &config.TLSEmail),
+	problems = append(problems, appErr, serverErr, emailErr,
 		bakeErr,
 		readDuration(env, &s.Drain, "drain", &config.Drain))
 	bake := config.Bake

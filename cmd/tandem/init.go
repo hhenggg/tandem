@@ -29,6 +29,11 @@ func newInitCmd() *cobra.Command {
 				return err
 			}
 
+			// Every app on the server shares Traefik, so it always needs one.
+			if cfg.TLSEmail == "" {
+				return errors.New("no tls_email config found in x-tandem, it is needed for HTTPS certificates")
+			}
+
 			out := cmd.OutOrStdout()
 			if _, err := fmt.Fprintf(out, "Connecting to %s...\n", cfg.Server); err != nil {
 				return err
@@ -55,7 +60,7 @@ func newInitCmd() *cobra.Command {
 			if _, err := fmt.Fprintln(out, "Making sure Traefik is running..."); err != nil {
 				return err
 			}
-			if err := server.StartTraefik(cfg.Server); err != nil {
+			if err := server.StartTraefik(cfg.Server, cfg.TLSEmail); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(out, "The server is ready: Docker %s and Traefik are running.\n", version)

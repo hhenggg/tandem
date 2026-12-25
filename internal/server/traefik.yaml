@@ -7,7 +7,14 @@ services:
     restart: unless-stopped
     command:
       - --entryPoints.web.address=:80
+      - --entryPoints.web.http.redirections.entryPoint.to=websecure
+      - --entryPoints.web.http.redirections.entryPoint.scheme=https
       - --entryPoints.websecure.address=:443
+      # Every route on websecure gets a certificate by itself.
+      - --entryPoints.websecure.http.tls.certResolver=letsencrypt
+      - --certificatesResolvers.letsencrypt.acme.email=TLS_EMAIL
+      - --certificatesResolvers.letsencrypt.acme.storage=/certificates/acme.json
+      - --certificatesResolvers.letsencrypt.acme.httpChallenge.entryPoint=web
       - --providers.file.directory=/routes
       # The default of 2s would delay every switch and rollback.
       - --providers.providersThrottleDuration=200ms
@@ -27,6 +34,9 @@ services:
       # Tandem writes a file here for each app. Traefik gets no access to Docker,
       # which would amount to root on the server.
       - /var/lib/tandem/traefik/routes:/routes:ro
+      # Certificates are kept here, so that a new container does not ask for
+      # them again. Let's Encrypt limits how often you can.
+      - /var/lib/tandem/traefik/certificates:/certificates
     networks:
       edge:
         # Without this, attaching another network can make Docker publish the

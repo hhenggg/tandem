@@ -251,3 +251,31 @@ func TestLoadServerLikeAnOption(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadTLSEmail(t *testing.T) {
+	const bad = "line 4: tls_email must be an email address such as you@example.com"
+	tests := []struct {
+		email   string
+		wantErr string
+	}{
+		{"you@example.com", ""},
+		{"you+tls_1%a@mail.example-host.co", ""},
+		{"you.example.com", bad},
+		{"you@example", bad},
+		{"you@@example.com", bad},
+		{`you"@example.com`, bad},
+		{"you'@example.com", bad},
+		{"you @example.com", bad},
+		{"$(reboot)@example.com", bad},
+		{"you@example.com\nEOF", bad},
+	}
+	for _, tt := range tests {
+		t.Run(tt.email, func(t *testing.T) {
+			t.Setenv("TANDEM_TEST_EMAIL", tt.email)
+			got := loadProblems(t, top+"  tls_email: ${TANDEM_TEST_EMAIL}")
+			if got != tt.wantErr {
+				t.Errorf("got error %q, want %q", got, tt.wantErr)
+			}
+		})
+	}
+}

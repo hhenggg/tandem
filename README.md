@@ -18,7 +18,7 @@ library can read the file. It reports unknown settings and bad values:
 x-tandem:
   app: shop
   server: deploy@203.0.113.10
-  tls_email: you@example.com # optional
+  tls_email: you@example.com # needed by init
   bake: 5m # optional
   drain: 30s # optional
   rollback: # optional
@@ -41,7 +41,7 @@ a letter or number, as Docker requires for a project name.
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
-| `tls_email` | An email address for TLS certificates | none |
+| `tls_email` | An email address for HTTPS certificates. `init` needs it, `validate` does not | none |
 | `bake` | How long to watch the new version before the old one is removed | `5m` |
 | `drain` | How long the old version gets to finish its open requests | `30s` |
 
@@ -91,7 +91,7 @@ The rules:
 - A placeholder that is not set is still an error. On a computer without the
   secret, `${SLACK_WEBHOOK_URL:-}` leaves the setting empty instead.
 
-`tls_email`, `bake`, `drain`, `rollback` and `notify` are only checked for now,
+`bake`, `drain`, `rollback` and `notify` are only checked for now,
 since Tandem cannot deploy yet. No message is sent.
 
 A compose file can hold only one YAML document. A `---` at the very start is
@@ -247,10 +247,24 @@ packages that you have. An older Docker is never upgraded for you.
 Then it starts [Traefik](https://traefik.io/traefik/), which receives every
 request to the server and passes it on to your apps. Traefik starts again by
 itself after a reboot, and its files are in `/var/lib/tandem/traefik` on the
-server. It does not set up HTTPS certificates yet.
+server.
 
 The user must be `root`, or able to use `sudo` without a password. Running
 `tandem init` twice is fine. It takes `-f` too.
+
+### HTTPS
+
+`init` needs `tls_email` in `x-tandem`. Traefik gets certificates from
+[Let's Encrypt](https://letsencrypt.org/) with it, and sends `http` requests to
+`https`.
+
+- Traefik asks for a certificate when a route is added, so `init` asks for none.
+- The domain must point to the server, and port `80` must be reachable. In
+  Cloudflare, set the DNS record to "DNS only".
+- Every app on a server shares one Traefik, so give them the same `tls_email`.
+  `init` applies the last one, and restarts Traefik when it has changed.
+
+### SSH
 
 It uses your computer's own `ssh`, so your `~/.ssh/config` works. To use a
 certain key, give the server a name there:

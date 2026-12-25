@@ -41,6 +41,9 @@ const newServer = `case "$*" in
 esac
 `
 
+// initCompose has what init needs on top of validate.
+const initCompose = validCompose + "  tls_email: you@example.com\n"
+
 const (
 	connecting = "Connecting to deploy@203.0.113.10...\n"
 	installing = "Docker is not installed. Installing it, which can take a few minutes...\n"
@@ -74,7 +77,7 @@ func TestInit(t *testing.T) {
 	} {
 		t.Run(tt.file, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			writeFile(t, tt.file, validCompose)
+			writeFile(t, tt.file, initCompose)
 			fakeSSH(t, readyServer)
 
 			out, err := run(t, tt.args...)
@@ -88,9 +91,27 @@ func TestInit(t *testing.T) {
 	}
 }
 
-func TestInitCannotConnect(t *testing.T) {
+func TestInitNeedsTLSEmail(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "compose.yaml", validCompose)
+	ran := fakeSSH(t, readyServer)
+
+	out, err := run(t, "init")
+	want := "no tls_email config found in x-tandem, it is needed for HTTPS certificates"
+	if err == nil || err.Error() != want {
+		t.Errorf("got error %v, want %q", err, want)
+	}
+	if out != "" {
+		t.Errorf("got %q, want no output", out)
+	}
+	if _, err := os.Stat(ran); !os.IsNotExist(err) {
+		t.Errorf("got %v, want ssh never run", err)
+	}
+}
+
+func TestInitCannotConnect(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "compose.yaml", initCompose)
 	fakeSSH(t, "echo 'Permission denied (publickey).' >&2\nexit 255\n")
 
 	out, err := run(t, "init")
@@ -105,7 +126,7 @@ func TestInitCannotConnect(t *testing.T) {
 
 func TestInitInstallsDocker(t *testing.T) {
 	t.Chdir(t.TempDir())
-	writeFile(t, "compose.yaml", validCompose)
+	writeFile(t, "compose.yaml", initCompose)
 	steps := fakeLog(t)
 	fakeSSH(t, newServer)
 
@@ -132,7 +153,7 @@ func TestInitBusyPortStopsAfterCheck(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			writeFile(t, "compose.yaml", validCompose)
+			writeFile(t, "compose.yaml", initCompose)
 			steps := fakeLog(t)
 			fakeSSH(t, tt.script)
 
@@ -149,7 +170,7 @@ func TestInitBusyPortStopsAfterCheck(t *testing.T) {
 
 func TestInitTraefikFails(t *testing.T) {
 	t.Chdir(t.TempDir())
-	writeFile(t, "compose.yaml", validCompose)
+	writeFile(t, "compose.yaml", initCompose)
 	fakeSSH(t, `case "$*" in
 *'up -d'*) echo 'container tandem-traefik is unhealthy' >&2; exit 1 ;;
 *) `+readyServer+` ;;
@@ -177,7 +198,7 @@ func TestInitInstallFails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			writeFile(t, "compose.yaml", validCompose)
+			writeFile(t, "compose.yaml", initCompose)
 			fakeSSH(t, `case "$*" in
 *apt-get*) `+tt.install+` ;;
 *) echo 'system ubuntu' ;;
@@ -200,8 +221,8 @@ func TestInitBadComposeFile(t *testing.T) {
 		name    string
 		content string
 	}{
-		{"bad setting", validCompose + "  sever: x\n"},
-		{"rejected by Docker", validCompose + "services:\n  web: {image: a, prots: 1}\n"},
+		{"bad setting", initCompose + "  sever: x\n"},
+		{"rejected by Docker", initCompose + "services:\n  web: {image: a, prots: 1}\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
