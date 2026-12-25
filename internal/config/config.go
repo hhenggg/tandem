@@ -44,6 +44,8 @@ type settings struct {
 type composeFile struct {
 	Tandem   *settings `yaml:"x-tandem"`
 	Services yaml.Node `yaml:"services"`
+	Include  yaml.Node `yaml:"include"`
+	Jobs     yaml.Node `yaml:"jobs"`
 	// Other accepts Docker's other top-level keys (volumes, networks, ...), so
 	// strict decoding only rejects unknown settings inside x-tandem.
 	Other map[string]any `yaml:",inline"`
@@ -141,6 +143,7 @@ func Load(path string) (*Config, error) {
 	if allRead && appErr == nil && config.App == "" {
 		problems = append(problems, errors.New("no app config found in x-tandem"))
 	}
+	problems = append(problems, checkSections(data, &file)...)
 	services, serviceProblems := readServices(env, &file.Services)
 	config.Services = services
 	problems = append(problems, serviceProblems...)
@@ -150,6 +153,28 @@ func Load(path string) (*Config, error) {
 	}
 
 	return config, nil
+}
+
+// checkSections rejects the top-level sections that Tandem cannot split yet.
+// Docker's library merges them away, so they are checked here.
+func checkSections(data []byte, file *composeFile) []error {
+	// The nodes show the line of each name. Load has already reported bad YAML.
+	var document yaml.Node
+	if yaml.Unmarshal(data, &document) != nil {
+		return nil
+	}
+	var problems []error
+	for _, section := range []struct {
+		name  string
+		value *yaml.Node
+	}{{"include", &file.Include}, {"jobs", &file.Jobs}} {
+		// A section that is left out counts as null too.
+		if section.value.ShortTag() != "!!null" {
+			line := keyLine(document.Content[0], section.name, section.value)
+			problems = append(problems, fmt.Errorf("line %d: %s is not supported yet", line, section.name))
+		}
+	}
+	return problems
 }
 
 // readText fills in node's placeholders and decodes it into value. A setting

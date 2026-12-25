@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/loader"
@@ -33,29 +34,38 @@ func Split(path, app, release string) (*Files, error) {
 	maps.Copy(mapping, env)
 	maps.Copy(mapping, types.NewMapping(os.Environ()))
 
+	written, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read compose file: %w", err)
+	}
 	project, err := loadProject(path, app, mapping)
 	if err != nil {
 		// The library's error can hold a secret, so it is never shown.
 		return nil, explain(path, app)
 	}
 
-	var stateful, others []string
+	var dataNames, releaseNames []string
+	stateful := map[string]bool{}
 	for name, service := range project.Services {
 		// Read from the loaded project, which includes what a service gets
 		// through extends and include.
 		settings, _ := service.Extensions["x-tandem"].(map[string]any)
 		if settings["role"] == "stateful" {
-			stateful = append(stateful, name)
+			dataNames = append(dataNames, name)
+			stateful[name] = true
 		} else {
-			others = append(others, name)
+			releaseNames = append(releaseNames, name)
 		}
+	}
+	if err := errors.Join(checkConflicts(project, stateful, written)...); err != nil {
+		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
 	}
 
 	var files Files
-	if files.Data, err = makeFile(project, app+"-data", stateful, false); err != nil {
+	if files.Data, err = makeFile(project, app+"-data", dataNames, false); err != nil {
 		return nil, explain(path, app)
 	}
-	if files.Release, err = makeFile(project, app+"-"+release, others, true); err != nil {
+	if files.Release, err = makeFile(project, app+"-"+release, releaseNames, true); err != nil {
 		return nil, explain(path, app)
 	}
 	return &files, nil
@@ -191,8 +201,10 @@ func explain(path, app string) error {
 		message = fmt.Sprintf(`Docker cannot read this file. Run "docker compose -f %s config --quiet" to see why`, path)
 	}
 	if match := notAllowed.FindStringSubmatch(message); match != nil {
-		// The library lists several unknown settings as 'a', 'b'.
-		message = fmt.Sprintf(`unknown setting "%s"`, strings.ReplaceAll(match[2], "', '", `", "`))
+		// The library lists several unknown settings as 'a', 'b', in any order.
+		names := strings.Split(match[2], "', '")
+		slices.Sort(names)
+		message = fmt.Sprintf(`unknown setting "%s"`, strings.Join(names, `", "`))
 		if match[1] != "" { // where they are, when not at the top
 			message = match[1] + ": " + message
 		}

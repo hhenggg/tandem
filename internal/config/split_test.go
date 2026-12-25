@@ -119,11 +119,11 @@ x-base: &base
   container_name: fixed
   ports: ["8080:80"]
   environment: [TANDEM_TEST_NOT_HERE]
-  volumes: ["uploads:/up", "kept:/kept", "./data:/data"]
-  networks: [default, mine]
+  volumes: ["uploads:/up", "kept:/kept", "/srv/data:/data"]
 services:
   db:
     <<: *base
+    networks: [default, mine]
     x-tandem: {role: stateful}
   web:
     <<: *base
@@ -134,11 +134,11 @@ volumes:
 networks:
   mine: {name: my-network}
 `))
-	// The bind path stays relative, and only the default network loses its name.
-	shared := []string{"name: shop_uploads", "name: my-volume", "name: my-network", "source: ./data", "default: {}"}
+	// Volumes and the user's own network keep their names, the default loses it.
+	shared := []string{"name: shop_uploads", "name: my-volume", "source: /srv/data", "default: {}"}
 	unwanted := []string{"x-tandem", "TANDEM_TEST_NOT_HERE", "shop_default", "depends_on"}
 
-	checkContains(t, files.Data, append([]string{"container_name: fixed", `published: "8080"`}, shared...), unwanted)
+	checkContains(t, files.Data, append([]string{"container_name: fixed", `published: "8080"`, "name: my-network"}, shared...), unwanted)
 	checkContains(t, files.Release, shared, append([]string{"container_name", "ports"}, unwanted...))
 }
 

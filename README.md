@@ -106,14 +106,22 @@ The files are what Docker would read, with these changes:
 - Named volumes keep one name, such as `shop_uploads`, so the old and new
   release use the same data at the same time. Make a service `stateful` if two
   copies of it cannot safely share a volume, such as one that writes to SQLite.
-- Each file, and so each release, gets its own default network. A network that
-  you named yourself, or an external one, keeps its name. This means that, in
-  these files, a release service cannot yet reach a stateful one over the default
-  network. Connecting the two files' networks comes with deploy.
+- Each file, and so each release, gets its own default network. This means
+  that, in these files, a release service cannot yet reach a stateful one over
+  the default network. Connecting the two files' networks comes with deploy.
 - Services with `profiles` are left out.
 
-Files next to the compose file, such as `./nginx.conf`, are **not copied or
-checked yet**. Their paths stay as you wrote them.
+`tandem validate` reports an error for what cannot work yet:
+
+- `include`, `extends` and `jobs`.
+- A bind mount, secret or config with a path that does not start with `/`, such
+  as `./nginx.conf`. Tandem does not copy files yet.
+- A secret or config that uses `environment`.
+- `links`, `volumes_from`, or `service:` in `network_mode`, `pid`, `ipc`, `uts`
+  or `cgroup`, pointing at a service in the other file.
+- A stateful service that has `depends_on` on a release service.
+- A release service with `network_mode: host`, or on a network that is
+  external, has its own name or has fixed addresses.
 
 ### Placeholders
 

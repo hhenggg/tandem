@@ -32,6 +32,7 @@ type serviceSettings struct {
 // serviceBlock lists the parts of a service that Tandem reads.
 type serviceBlock struct {
 	Build       yaml.Node       `yaml:"build"`
+	Extends     yaml.Node       `yaml:"extends"`
 	Healthcheck any             `yaml:"healthcheck"`
 	Tandem      serviceSettings `yaml:"x-tandem"`
 	// Other makes the library check Docker's own settings for duplicate keys.
@@ -68,6 +69,11 @@ func readService(env environment, name string, node *yaml.Node, usedBy map[strin
 	if block.Build.ShortTag() != "!!null" {
 		line := keyLine(node, "build", &block.Build)
 		problems = append(problems, fmt.Errorf("line %d: service %s: build is not supported, use a ready-made image instead", line, name))
+	}
+	// Refused because Load would not see the settings that extends brings in.
+	if block.Extends.ShortTag() != "!!null" {
+		line := keyLine(node, "extends", &block.Extends)
+		problems = append(problems, fmt.Errorf("line %d: service %s: extends is not supported yet", line, name))
 	}
 	for _, setting := range slices.Sorted(maps.Keys(block.Tandem.Unknown)) {
 		line := block.Tandem.Unknown[setting].Line
