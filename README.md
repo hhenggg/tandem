@@ -11,17 +11,30 @@ start failing.
 ## Check a compose file
 
 `tandem validate` checks that the `x-tandem` block has the `app` and `server`
-settings and no unknown ones:
+settings, no unknown ones, and no values of the wrong kind:
 
 ```yaml
 x-tandem:
   app: shop
   server: deploy@203.0.113.10
+  tls_email: you@example.com # optional
+  bake: 5m # optional
+  drain: 30s # optional
 ```
 
-It reads `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
-`docker-compose.yml` from the current folder, whichever it finds first. Use
-`-f` to check another file.
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `tls_email` | An email address for TLS certificates | none |
+| `bake` | How long to watch the new version before the old one is removed | `5m` |
+| `drain` | How long the old version gets to finish its open requests | `30s` |
+
+`bake` and `drain` take a duration with a unit, such as `30s`, `5m` or
+`1m30s`, and cannot be negative. These three settings are only checked for now,
+since Tandem cannot deploy yet.
+
+The command reads `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
+`docker-compose.yml` from the current folder, whichever it finds first. Use `-f`
+to check another file.
 
 ## Build and test
 

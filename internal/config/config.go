@@ -8,26 +8,58 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
 
+const (
+	defaultBake  = 5 * time.Minute
+	defaultDrain = 30 * time.Second
+)
+
 // Config holds the settings in the top-level x-tandem block.
 type Config struct {
-	App    string `yaml:"app"`
-	Server string `yaml:"server"`
+	App      string
+	Server   string
+	TLSEmail string
+	Bake     time.Duration // how long to watch the new version before the old one is removed
+	Drain    time.Duration // how long the old version gets to finish its open requests
+}
+
+// settings is the x-tandem block as written. The values stay undecoded so that
+// Load can decode them one at a time and name the bad one.
+type settings struct {
+	App      yaml.Node `yaml:"app"`
+	Server   yaml.Node `yaml:"server"`
+	TLSEmail yaml.Node `yaml:"tls_email"`
+	Bake     yaml.Node `yaml:"bake"`
+	Drain    yaml.Node `yaml:"drain"`
 }
 
 // composeFile lists the parts of a compose file that Tandem reads.
 type composeFile struct {
-	Tandem *Config `yaml:"x-tandem"`
+	Tandem *settings `yaml:"x-tandem"`
 	// Other accepts Docker's own top-level keys (services, volumes, ...), so
 	// strict decoding only rejects unknown settings inside x-tandem.
 	Other map[string]any `yaml:",inline"`
 }
 
-// unknownSetting matches the YAML library's message for a key that Config lacks.
-var unknownSetting = regexp.MustCompile(`^(line \d+): field (.+) not found in type config\.Config$`)
+// These match the YAML library's messages that name Go types.
+var (
+	unknownSetting = regexp.MustCompile(`(?s)^(line \d+): field (.+) not found in type config\.settings$`)
+	notSettings    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.settings$`)
+	notFile        = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.composeFile$`)
+	notTextKey     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into string$`)
+)
+
+// plainMessage rewords a YAML library message for someone who does not know Go.
+func plainMessage(msg string) string {
+	msg = unknownSetting.ReplaceAllString(msg, `$1: unknown setting "$2" in x-tandem`)
+	msg = notSettings.ReplaceAllString(msg, `$1: x-tandem must be a block of settings`)
+	msg = notFile.ReplaceAllString(msg, `$1: the file must be a block of settings, not a list or plain text`)
+	return notTextKey.ReplaceAllString(msg, `$1: a setting name must be text`)
+}
 
 // Load reads the compose file at path and returns its x-tandem settings.
 func Load(path string) (*Config, error) {
@@ -50,28 +82,61 @@ func Load(path string) (*Config, error) {
 			if !unknownSetting.MatchString(msg) {
 				allRead = false
 			}
-			msg = unknownSetting.ReplaceAllString(msg, `$1: unknown setting "$2" in x-tandem`)
-			problems = append(problems, errors.New(msg))
+			problems = append(problems, errors.New(plainMessage(msg)))
 		}
 	} else if err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
-	// A value that could not be read would look missing, so skip these checks.
-	if allRead {
-		if file.Tandem == nil {
+	if file.Tandem == nil {
+		if allRead {
 			return nil, fmt.Errorf("no x-tandem block found in %s", path)
 		}
-		if file.Tandem.Server == "" {
-			problems = append(problems, errors.New("no server config found in x-tandem"))
-		}
-		if file.Tandem.App == "" {
-			problems = append(problems, errors.New("no app config found in x-tandem"))
-		}
-	}
-	if problems != nil {
-		return nil, fmt.Errorf("problems in %s:\n%w", path, errors.Join(problems...))
+		// The block could not be read. Empty settings let us carry on and
+		// report the library's errors below.
+		file.Tandem = &settings{}
 	}
 
-	return file.Tandem, nil
+	s := file.Tandem
+	config := &Config{Bake: defaultBake, Drain: defaultDrain}
+	appErr := readText(&s.App, "app", &config.App)
+	serverErr := readText(&s.Server, "server", &config.Server)
+	// errors.Join below drops the nil ones.
+	problems = append(problems, appErr, serverErr,
+		readText(&s.TLSEmail, "tls_email", &config.TLSEmail),
+		readDuration(&s.Bake, "bake", &config.Bake),
+		readDuration(&s.Drain, "drain", &config.Drain))
+
+	// A value that could not be read would look missing, so skip these checks.
+	if allRead && serverErr == nil && config.Server == "" {
+		problems = append(problems, errors.New("no server config found in x-tandem"))
+	}
+	if allRead && appErr == nil && config.App == "" {
+		problems = append(problems, errors.New("no app config found in x-tandem"))
+	}
+	if err := errors.Join(problems...); err != nil {
+		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
+	}
+
+	return config, nil
+}
+
+// readText decodes node into value. A setting that is left out or empty keeps
+// the value it already has.
+func readText(node *yaml.Node, name string, value *string) error {
+	if err := node.Decode(value); err != nil {
+		return fmt.Errorf("line %d: %s must be text", node.Line, name)
+	}
+	return nil
+}
+
+// readDuration is readText for durations, which must not be negative.
+func readDuration(node *yaml.Node, name string, value *time.Duration) error {
+	if err := node.Decode(value); err != nil {
+		return fmt.Errorf("line %d: %s must be a duration such as 5m or 30s", node.Line, name)
+	}
+	if *value < 0 {
+		return fmt.Errorf("line %d: %s must not be negative", node.Line, name)
+	}
+	return nil
 }

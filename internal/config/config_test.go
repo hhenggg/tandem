@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeCompose(t *testing.T, content string) string {
@@ -30,7 +31,12 @@ services:
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{App: "shop", Server: "deploy@203.0.113.10"}
+	want := Config{
+		App:    "shop",
+		Server: "deploy@203.0.113.10",
+		Bake:   5 * time.Minute,
+		Drain:  30 * time.Second,
+	}
 	if *got != want {
 		t.Errorf("got %+v, want %+v", *got, want)
 	}
@@ -118,7 +124,7 @@ func TestLoadDoesNotCallUnreadSettingsMissing(t *testing.T) {
 		wantErr string
 	}{
 		{"duplicate key", "app: a\n  app: b", `mapping key "app" already defined`},
-		{"wrong value type", "app: [a]", "cannot unmarshal !!seq"},
+		{"wrong value type", "app: [a]", "line 3: app must be text"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,5 +141,97 @@ func TestLoadDoesNotCallUnreadSettingsMissing(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoadOptionalSettings(t *testing.T) {
+	tests := []struct {
+		name      string
+		extra     string
+		wantEmail string
+		wantBake  time.Duration
+		wantDrain time.Duration
+	}{
+		{"left out", "", "", 5 * time.Minute, 30 * time.Second},
+		{"left empty", "tls_email:\n  bake:\n  drain: ~", "", 5 * time.Minute, 30 * time.Second},
+		{"set", "tls_email: a@example.com\n  bake: 10m\n  drain: 1m30s", "a@example.com", 10 * time.Minute, 90 * time.Second},
+		{"zero", "bake: 0s\n  drain: 0s", "", 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Load(writeCompose(t, "x-tandem:\n  app: a\n  server: s\n  "+tt.extra))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Config{App: "a", Server: "s", TLSEmail: tt.wantEmail, Bake: tt.wantBake, Drain: tt.wantDrain}
+			if *got != want {
+				t.Errorf("got %+v, want %+v", *got, want)
+			}
+		})
+	}
+}
+
+func TestLoadPlainErrors(t *testing.T) {
+	const block = "x-tandem:\n  app: a\n  server: s\n  "
+	tests := []struct {
+		name    string
+		content string
+		wantErr string
+	}{
+		{"negative duration", block + "bake: -5m", "line 4: bake must not be negative"},
+		{"bare number", block + "drain: 30", "line 4: drain must be a duration such as 5m or 30s"},
+		{"bare zero", block + "bake: 0", "line 4: bake must be a duration"},
+		{"not a duration", block + "bake: hello", "line 4: bake must be a duration"},
+		{"list as text", block + "tls_email: [a]", "line 4: tls_email must be text"},
+		{"block as text", "x-tandem:\n  server: s\n  app: {a: b}", "line 3: app must be text"},
+		{"x-tandem is text", "\nx-tandem: hello", "line 2: x-tandem must be a block of settings"},
+		{"x-tandem is a list", "x-tandem:\n  - a\n  - b", "line 2: x-tandem must be a block of settings"},
+		{"file is a list", "- a\n- b", "line 1: the file must be a block of settings"},
+		{"file is text", "hello\nthere", "line 1: the file must be a block of settings"},
+		{"name is a list", block + "[a]: b", "line 4: a setting name must be text"},
+		{"unknown name on two lines", block + `"a\nb": c`, "unknown setting"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(writeCompose(t, tt.content))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("got error %q, want it to contain %q", err, tt.wantErr)
+			}
+			for _, unwanted := range []string{"config.", "!!", "into string", "no app config", "no server config"} {
+				if strings.Contains(err.Error(), unwanted) {
+					t.Errorf("got error %q, want it not to contain %q", err, unwanted)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadReportsBadValuesWithOtherProblems(t *testing.T) {
+	_, err := Load(writeCompose(t, `
+x-tandem:
+  app: [a]
+  sever: s
+  bake: hello
+  drain: -1s
+`))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{
+		"line 3: app must be text",
+		`line 4: unknown setting "sever"`,
+		"line 5: bake must be a duration",
+		"line 6: drain must not be negative",
+		"no server config",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("got error %q, want it to contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "no app config") {
+		t.Errorf("got error %q, want app not called missing", err)
 	}
 }
