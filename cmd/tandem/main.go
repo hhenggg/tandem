@@ -33,5 +33,9 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newValidateCmd())
 	cmd.AddCommand(newInitCmd())
 	cmd.AddCommand(newDeployCmd())
+	cmd.AddCommand(newRollbackCmd())
+	cmd.AddCommand(newStatusCmd())
+	cmd.AddCommand(newHistoryCmd())
+	cmd.AddCommand(newLogsCmd())
 	return cmd
 }

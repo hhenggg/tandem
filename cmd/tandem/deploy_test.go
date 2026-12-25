@@ -24,34 +24,42 @@ const (
 	deployURLs       = "https://a.example.com\nhttps://b.example.com\nhttps://c.example.com\n"
 )
 
-// deployServer is a fake ssh script. The deploy script is the one that runs
-// compose, and it must be for the wanted release. The other script asks for the
-// live release, and gets current.
-func deployServer(current, release string) string {
+// deployServer is a fake ssh script. The deploy script must be for the wanted
+// release. The script that follows the watcher reads watch.log, and the next one
+// reads how it ended. The other script asks for the live and the last release.
+func deployServer(numbers, release, result string) string {
 	return `case "$(cat)" in
 *"say 'Starting release ` + release + `."*) echo 'Starting release ` + release + `.' ;;
-*compose*) echo 'wrong release' >&2; exit 1 ;;
-*) echo '` + current + `' ;;
+*"say 'Starting release "*) echo 'wrong release' >&2; exit 1 ;;
+*watch.log*) echo 'from the watcher' ;;
+*/result*) echo '` + result + `' ;;
+*) echo '` + numbers + `' ;;
 esac
 `
 }
 
+const watching = "Watching it for 5m0s. Ctrl+C is safe, the server goes on by itself...\n"
+
 func TestDeploy(t *testing.T) {
-	for _, tt := range []struct{ name, current, release string }{
-		{"first", "", "1"},
-		{"second", "1", "2"},
+	for _, tt := range []struct {
+		name, settings, numbers, release, watching string
+	}{
+		{"first", "", "0 0", "1", ""},
+		{"second", "", "1 1", "2", watching},
+		{"after a rollback", "", "3 5", "6", watching},
+		{"no bake", "  bake: 0s\n", "1 1", "2", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			writeFile(t, "other.yml", deployCompose)
-			fakeSSH(t, deployServer(tt.current, tt.release))
+			writeFile(t, "other.yml", strings.Replace(deployCompose, "services:", tt.settings+"services:", 1))
+			fakeSSH(t, deployServer(tt.numbers, tt.release, "ok"))
 
 			out, err := run(t, "deploy", "-f", "other.yml")
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := connectingDeploy + "Starting release " + tt.release + ".\n" +
-				"Release " + tt.release + " of shop is live.\n" + deployURLs
+				"Release " + tt.release + " of shop is live.\n" + deployURLs + tt.watching + "from the watcher\n"
 			if out != want {
 				t.Errorf("got %q, want %q", out, want)
 			}
@@ -59,10 +67,29 @@ func TestDeploy(t *testing.T) {
 	}
 }
 
+func TestDeployRolledBack(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "compose.yaml", deployCompose)
+	fakeSSH(t, deployServer("1 1", "2", "rolled back: api restarted"))
+
+	out, err := run(t, "deploy")
+	if want := "release 2 was rolled back: api restarted"; err == nil || err.Error() != want {
+		t.Errorf("got error %v, want %q", err, want)
+	}
+	if !strings.HasSuffix(out, watching+"from the watcher\n") {
+		t.Errorf("got %q, want the lines of the watcher", out)
+	}
+}
+
 func TestDeployOnlyData(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "compose.yaml", validCompose+"services:\n  db: {image: a, x-tandem: {role: stateful}}\n")
-	fakeSSH(t, "")
+	// The script that runs compose prints nothing, the other one the numbers.
+	fakeSSH(t, `case "$(cat)" in
+*compose*) ;;
+*) echo '0 0' ;;
+esac
+`)
 
 	out, err := run(t, "deploy")
 	if err != nil {
@@ -78,6 +105,7 @@ func TestDeployFails(t *testing.T) {
 	writeFile(t, "compose.yaml", deployCompose)
 	fakeSSH(t, `case "$(cat)" in
 *compose*) echo 'Traefik is not running, run tandem init first' >&2; exit 1 ;;
+*) echo '0 0' ;;
 esac
 `)
 

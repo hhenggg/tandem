@@ -26,6 +26,14 @@ func testApp() App {
 		ReleaseFile: []byte("name: shop-2\n# fake-web-secret\n"),
 		Links:       []config.Link{{Service: "db", Network: "default", Names: []string{"db", "sql"}}},
 		Routes:      []Route{{Service: "web", Domain: "app.example.com", Port: 3000, HealthPath: "/it's ok; reboot"}},
+		Bake:        5 * time.Minute,
+		Rollback: config.Rollback{
+			Auto: true, FailErrorRate: 5, InstantErrorRate: 10, MaxLatencyIncrease: 1.5, FailedChecks: 3, MinRequests: 20,
+		},
+		Notify: config.Notify{
+			Slack:    config.Slack{WebhookURL: "https://hooks.example.com/fake-hook"},
+			Telegram: config.Telegram{BotToken: "123:fake-token", ChatID: "-100"},
+		},
 	}
 }
 
@@ -67,10 +75,6 @@ func TestDeployScript(t *testing.T) {
 	noRoutes.Routes = nil
 	onlyData := testApp()
 	onlyData.ReleaseFile, onlyData.Links, onlyData.Routes = nil, nil, nil
-	noDrain := testApp()
-	noDrain.Drain = 0
-	longDrain := testApp()
-	longDrain.Drain = 90*time.Second + time.Millisecond
 
 	tests := []struct {
 		name     string
@@ -92,18 +96,19 @@ func TestDeployScript(t *testing.T) {
 			`echo 2 >"$folder/current.tmp"`,
 			"traefik/routes/shop.yml.tmp' <<",
 			"ready 'http://127.0.0.1:8080/release/shop-2'",
-			"Giving release 1 30s",
-			"sleep 30\n",
-			`remove "$number"`,
+			`put "$folder/last" 2`,
+			"record 'release 2 live'",
+			"watch.sh.tmp' <<",
+			`put "$folder/previous" 1`,
+			`put "$folder/watching" $(($(date +%s) + 300))`,
+			"ctl restart 'tandem-watch-shop.service'",
 		}, nil},
-		{"first release", first, []string{`[ "$current" = 0 ]`, `rm -f "$folder/current"`},
-			[]string{"Giving", "shop-0"}},
-		{"no routes", noRoutes, []string{`echo 2 >"$folder/current.tmp"`, `rm -f "$routes/$app.yml"`, `remove "$number"`},
-			[]string{"claim 'app", "tandem-edge", "healthy 'app", "ready 'http"}},
+		{"first release", first, []string{`[ "$current" = 0 ]`, `rm -f "$folder/current"`, `put "$folder/watching" $(($(date +%s) + 0))`},
+			[]string{"shop-0", `put "$folder/previous"`}},
+		{"no routes", noRoutes, []string{`echo 2 >"$folder/current.tmp"`, `rm -f "$routes/$app.yml"`, "ctl restart"},
+			[]string{"claim 'app", "join 'shop-2_tandem-edge'", "healthy 'app", "ready 'http"}},
 		{"only data", onlyData, []string{"data.yaml' up -d"},
-			[]string{"release-2.yaml", "current.tmp", "Starting", `remove "$number"`}},
-		{"no drain", noDrain, []string{`remove "$number"`}, []string{"Giving", "sleep 30"}},
-		{"drain rounded up", longDrain, []string{"sleep 91\n"}, nil},
+			[]string{"release-2.yaml", "current.tmp", "Starting", "watch.sh", "ctl restart"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,45 +122,69 @@ func TestDeployScript(t *testing.T) {
 	}
 }
 
-// fakeServer runs the real script with sh, with made-up docker and other
-// commands, in a folder that has release 1 live. FAKE_LOG lists what ran.
+// fakeServer runs the real scripts with sh, with made-up docker and other
+// commands, in a folder that has release 1 live. FAKE_LOG lists what ran. Files
+// in the folder change what the fake commands answer.
 func fakeServer(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	original := baseDir
-	t.Cleanup(func() { baseDir = original })
-	baseDir = dir
+	originalBase, originalUnits := baseDir, unitDir
+	t.Cleanup(func() { baseDir, unitDir = originalBase, originalUnits })
+	baseDir, unitDir = dir, dir+"/units"
 
 	writeTestFile(t, dir+"/apps/shop/current", "1\n")
 	writeTestFile(t, dir+"/apps/shop/release-1.yaml", "name: shop-1\n")
 	writeTestFile(t, dir+"/traefik/routes/shop.yml", "old routes\n")
+	writeTestFile(t, dir+"/units/other.service", "")
 
-	for _, name := range []string{"LOG", "CLOCK"} {
-		t.Setenv("FAKE_"+name, filepath.Join(dir, name))
-	}
+	t.Setenv("FAKE_DIR", dir)
+	t.Setenv("FAKE_LOG", filepath.Join(dir, "LOG"))
 	fakeSSH(t, "exec sh\n")
 	bin := strings.Split(os.Getenv("PATH"), ":")[0]
 	for name, script := range map[string]string{
 		"docker": `echo "docker $*" >> "$FAKE_LOG"
+all="$*"
+project=${all##*project=}
 case "$*" in
-inspect*) echo true ;;
+*State.Running*) echo true ;;
+*RestartCount*) [ -z "$FAIL_INSPECT" ] || exit 1
+	cat "$FAKE_DIR/containers" 2>/dev/null || echo 'c2 web 0 running healthy 0' ;;
+*RestartPolicy*) echo 'c1 0 always' ;;
+"inspect -f service "*) printf '%s\n' 'service web running healthy' 'service db running ' ;;
+"ps -aq "*) echo "id-$project" ;;
+"ps --filter"*) printf 'worker\nweb\nweb\n' ;;
+*"-O - http://127.0.0.1:8080/metrics") cat "$FAKE_DIR/metrics" 2>/dev/null || true ;;
+*8080/metrics) [ -z "$OLD_TRAEFIK" ] ;;
 *" ps -q "*) echo db-id ;;
 *" logs "*) echo 'web-1 | boom' ;;
 *release-1.yaml" rm "*) [ -z "$FAIL_REMOVE" ] ;;
+*release-1.yaml" up "*) [ -z "$FAIL_UP" ] ;;
 "network ls"*) echo net-id ;;
 "network inspect -f"*) echo 'db-id traefik-id' ;;
 *127.0.0.1:8080*) [ -z "$NEVER_READY" ] ;;
-*wget*) [ -z "$UNHEALTHY" ] ;;
+*wget*) [ -z "$UNHEALTHY" ] && [ ! -f "$FAKE_DIR/unhealthy" ] ;;
 esac
 `,
-		"flock": `[ -z "$LOCKED" ]` + "\n",
-		"sleep": `echo "sleep $1" >> "$FAKE_LOG"` + "\n",
-		// Each look at the clock is 10 seconds later, so that waiting ends soon.
-		"date": `now=$(cat "$FAKE_CLOCK" 2>/dev/null)
-now=$((now + 10))
-echo "$now" > "$FAKE_CLOCK"
-echo "$now"
+		"flock":     `[ -z "$LOCKED" ]` + "\n",
+		"systemctl": `echo "systemctl $*" >> "$FAKE_LOG"` + "\n",
+		"curl": `echo "curl $*" >> "$FAKE_LOG"
+cat >> "$FAKE_DIR/curl"
+[ -z "$FAIL_CURL" ]
 `,
+		// sleep moves the clock. Every 30s wait of the watcher can change what
+		// docker answers: metrics.2 replaces metrics before the second check.
+		"sleep": `echo "sleep $1" >> "$FAKE_LOG"
+now=$(cat "$FAKE_DIR/clock" 2>/dev/null || echo 1000)
+case $1 in *.*) echo $((now + 1)) ;; *) echo $((now + $1)) ;; esac > "$FAKE_DIR/clock"
+if [ "$1" = 30 ]; then
+	n=$(($(cat "$FAKE_DIR/checks" 2>/dev/null || echo 0) + 1))
+	echo "$n" > "$FAKE_DIR/checks"
+	for name in metrics containers; do
+		if [ -f "$FAKE_DIR/$name.$n" ]; then cp "$FAKE_DIR/$name.$n" "$FAKE_DIR/$name"; fi
+	done
+fi
+`,
+		"date": `if [ "$1" = -u ]; then echo 2026-12-25T13:40:14Z; else cat "$FAKE_DIR/clock" 2>/dev/null || echo 1000; fi` + "\n",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 			t.Fatal(err)
@@ -206,34 +235,54 @@ func TestDeploySwitches(t *testing.T) {
 	}
 	want := `Starting release 2. This can take a few minutes...
 Switching traffic to release 2...
-Giving release 1 30s to finish its open requests...
 `
 	if out.String() != want {
 		t.Errorf("got output %q, want %q", out.String(), want)
 	}
-	if got := fileNames(t, dir+"/apps/shop"); !slices.Equal(got, []string{"current", "data.yaml", "lock", "release-2.yaml"}) {
+	wantFiles := []string{"baseline", "current", "data.yaml", "health-2", "history", "last", "links-2", "lock", "previous",
+		"release-1.yaml", "release-2.yaml", "routes-previous.yml", "running-1", "watch.log", "watch.service", "watch.sh", "watching"}
+	if got := fileNames(t, dir+"/apps/shop"); !slices.Equal(got, wantFiles) {
 		t.Errorf("got files %q", got)
 	}
-	if got := contents(t, dir+"/apps/shop/current"); got != "2\n" {
-		t.Errorf("got current %q, want 2", got)
+	for path, want := range map[string]string{
+		"/apps/shop/current":             "2\n",
+		"/apps/shop/last":                "2\n",
+		"/apps/shop/previous":            "1\n",
+		"/apps/shop/routes-previous.yml": "old routes\n",
+		"/apps/shop/watching":            "1300\n",
+		"/apps/shop/health-2":            "http://shop-2-web:3000/it's ok; reboot\tapp.example.com\n",
+		"/apps/shop/history":             "2026-12-25T13:40:14Z\trelease 2 live\n",
+	} {
+		if got := contents(t, dir+path); got != want {
+			t.Errorf("got %s %q, want %q", path, got, want)
+		}
 	}
-	if got := fileNames(t, dir+"/traefik/routes"); !slices.Equal(got, []string{"shop.yml"}) {
-		t.Errorf("got route files %q", got)
+	// The files with secrets are for root only.
+	for _, name := range []string{"data.yaml", "release-2.yaml", "watch.sh"} {
+		info, err := os.Stat(dir + "/apps/shop/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("got mode %v of %s, want 600", info.Mode().Perm(), name)
+		}
 	}
 	if got := contents(t, dir+"/traefik/routes/shop.yml"); !strings.Contains(got, "http://shop-2-web:3000") {
 		t.Errorf("got routes %q, want release 2", got)
 	}
+	if got := contents(t, dir+"/units/tandem-watch-shop.service"); !strings.Contains(got, "/apps/shop/watch.sh watch\n") {
+		t.Errorf("got unit %q", got)
+	}
+	// The old release is left running.
 	checkOrder(t, contents(t, dir+"/LOG"), []string{
 		"network inspect shop-1_default",
 		"release-2.yaml up -d",
+		"-O - http://127.0.0.1:8080/metrics",
 		"http://127.0.0.1:8080/release/shop-2",
-		"sleep 30",
-		"release-1.yaml rm --stop --force -v\n",
-		"network ls -q --filter label=com.docker.compose.project=shop-1",
-		"network disconnect net-id db-id",
-		"network disconnect net-id traefik-id",
-		"release-1.yaml down --remove-orphans\n",
-	}, []string{"release-2.yaml rm", "--volumes"})
+		"systemctl daemon-reload",
+		"systemctl enable tandem-watch-shop.service",
+		"systemctl restart tandem-watch-shop.service",
+	}, []string{"release-1.yaml rm", "release-1.yaml stop", "release-2.yaml rm", "--volumes"})
 }
 
 // When the new release fails, the old one keeps serving, untouched.
@@ -246,6 +295,7 @@ func TestDeployKeepsOldRelease(t *testing.T) {
 		{"unhealthy", "UNHEALTHY", []string{"service web: no good answer from /it's ok; reboot after 2 minutes", "web-1 | boom"}},
 		{"Traefik never ready", "NEVER_READY", []string{"Traefik did not take the new routes"}},
 		{"held lock", "LOCKED", []string{"another deploy of shop is running"}},
+		{"old Traefik", "OLD_TRAEFIK", []string{"Traefik has old settings, run tandem init first"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -259,6 +309,11 @@ func TestDeployKeepsOldRelease(t *testing.T) {
 				}
 			}
 			checkUntouched(t, dir)
+			// Only a release that was started counts as one that did not start.
+			started := strings.Contains(contents(t, dir+"/LOG"), "release-2.yaml create")
+			if got := contents(t, dir+"/curl"); strings.Contains(got, "shop: release 2 did not start, release 1 keeps serving") != started {
+				t.Errorf("got messages %q", got)
+			}
 			if log := contents(t, dir+"/LOG"); strings.Contains(log, "release-1.yaml rm") {
 				t.Errorf("release 1 was removed:\n%s", log)
 			}
@@ -286,6 +341,37 @@ func checkUntouched(t *testing.T, dir string) {
 }
 
 func TestDeployRefuses(t *testing.T) {
+	t.Run("still watched", func(t *testing.T) {
+		dir := fakeServer(t)
+		writeTestFile(t, dir+"/apps/shop/watching", "1300\n")
+
+		want := "release 1 of shop is still being watched, wait for it or run tandem rollback"
+		if err := Deploy("my-server", testApp(), io.Discard); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("got error %v, want %q", err, want)
+		}
+		checkUntouched(t, dir)
+	})
+
+	t.Run("number used already", func(t *testing.T) {
+		dir := fakeServer(t)
+		writeTestFile(t, dir+"/apps/shop/last", "2\n")
+
+		want := "another deploy of shop finished in the meantime, run tandem deploy again"
+		if err := Deploy("my-server", testApp(), io.Discard); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got error %v, want %q", err, want)
+		}
+	})
+
+	t.Run("line break in a route", func(t *testing.T) {
+		app := testApp()
+		app.Routes[0].HealthPath = "/a\nb"
+
+		want := "the route of service web cannot have a tab or a line break"
+		if err := Deploy("my-server", app, io.Discard); err == nil || err.Error() != want {
+			t.Errorf("got error %v, want %q", err, want)
+		}
+	})
+
 	t.Run("another deploy finished", func(t *testing.T) {
 		dir := fakeServer(t)
 		app := testApp()
@@ -327,28 +413,11 @@ func TestDeployFirstReleaseNeverReady(t *testing.T) {
 	if err := Deploy("my-server", app, io.Discard); err == nil {
 		t.Fatal("expected an error")
 	}
-	if got := fileNames(t, dir+"/apps/shop"); !slices.Equal(got, []string{"data.yaml", "lock"}) {
+	if got := fileNames(t, dir+"/apps/shop"); !slices.Equal(got, []string{"baseline", "data.yaml", "lock"}) {
 		t.Errorf("got files %q", got)
 	}
 	if got := fileNames(t, dir+"/traefik/routes"); len(got) != 0 {
 		t.Errorf("got route files %q, want none", got)
-	}
-}
-
-func TestDeployOldReleaseCannotBeRemoved(t *testing.T) {
-	dir := fakeServer(t)
-	t.Setenv("FAIL_REMOVE", "yes")
-
-	var out bytes.Buffer
-	if err := Deploy("my-server", testApp(), &out); err != nil {
-		t.Fatal(err)
-	}
-	want := "warning: could not remove release 1, the next deploy tries again\n"
-	if !strings.HasSuffix(out.String(), want) {
-		t.Errorf("got output %q, want %q", out.String(), want)
-	}
-	if contents(t, dir+"/apps/shop/release-1.yaml") == "" {
-		t.Error("the file of release 1 must stay, so that it is removed later")
 	}
 }
 
@@ -363,17 +432,19 @@ func TestDeployRemovesLeftover(t *testing.T) {
 	checkOrder(t, contents(t, dir+"/LOG"), []string{"release-2.yaml rm", "release-2.yaml down", "release-2.yaml create"}, nil)
 }
 
-func TestCurrentRelease(t *testing.T) {
+func TestLiveRelease(t *testing.T) {
 	tests := []struct {
-		name    string
-		content string // "" means no file
-		want    int
-		wantErr bool
+		name          string
+		current, last string // "" means no file
+		want          [2]int
+		wantErr       bool
 	}{
-		{"none", "", 0, false},
-		{"seven", "7\n", 7, false},
-		{"not a number", "seven\n", 0, true},
-		{"negative", "-1\n", 0, true},
+		{"none", "", "", [2]int{0, 0}, false},
+		{"from an older Tandem", "7\n", "", [2]int{7, 7}, false},
+		{"after a rollback", "7\n", "8\n", [2]int{7, 8}, false},
+		{"last left behind", "7\n", "6\n", [2]int{7, 7}, false},
+		{"not a number", "seven\n", "", [2]int{}, true},
+		{"negative", "-1\n", "", [2]int{}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -381,13 +452,15 @@ func TestCurrentRelease(t *testing.T) {
 			if err := os.Remove(dir + "/apps/shop/current"); err != nil {
 				t.Fatal(err)
 			}
-			if tt.content != "" {
-				writeTestFile(t, dir+"/apps/shop/current", tt.content)
+			for name, content := range map[string]string{"current": tt.current, "last": tt.last} {
+				if content != "" {
+					writeTestFile(t, dir+"/apps/shop/"+name, content)
+				}
 			}
 
-			got, err := CurrentRelease("my-server", "shop")
-			if got != tt.want || (err != nil) != tt.wantErr {
-				t.Errorf("got %d and error %v", got, err)
+			current, last, err := LiveRelease("my-server", "shop")
+			if [2]int{current, last} != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("got %d, %d and error %v", current, last, err)
 			}
 		})
 	}
@@ -415,7 +488,7 @@ cat > "$FAKE_STDIN"
 	if err := Deploy("my-server", testApp(), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"fake-db-secret", "fake-web-secret"} {
+	for _, secret := range []string{"fake-db-secret", "fake-web-secret", "fake-hook", "fake-token"} {
 		if strings.Contains(contents(t, args), secret) || !strings.Contains(contents(t, stdin), secret) {
 			t.Errorf("got %q in the arguments, or not in stdin", secret)
 		}

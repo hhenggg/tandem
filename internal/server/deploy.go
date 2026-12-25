@@ -19,12 +19,15 @@ var baseDir = "/var/lib/tandem"
 type App struct {
 	Name        string
 	Release     int           // the new number
-	Previous    int           // what CurrentRelease returned
+	Previous    int           // the live release, 0 when there is none
 	Drain       time.Duration // how long the old release gets to finish its requests
 	Data        []byte        // the data file, nil when there is none
 	ReleaseFile []byte        // nil when there is none
 	Links       []config.Link
 	Routes      []Route
+	Bake        time.Duration // how long the new release is watched
+	Rollback    config.Rollback
+	Notify      config.Notify
 }
 
 // Route is a service that people reach through Traefik.
@@ -49,27 +52,9 @@ func appFolder(app string) string {
 	return baseDir + "/apps/" + app
 }
 
-// CurrentRelease returns the number of the live release of app, 0 when there is
-// none.
-func CurrentRelease(address, app string) (int, error) {
-	file := quote(appFolder(app) + "/current")
-	out, err := Run(address, "if [ -f "+file+" ]; then cat "+file+"; fi")
-	if err != nil {
-		return 0, err
-	}
-	text := strings.TrimSpace(out)
-	if text == "" {
-		return 0, nil
-	}
-	number, err := strconv.Atoi(text)
-	if err != nil || number < 0 {
-		return 0, fmt.Errorf("cannot read the live release of %s on %s: %q is not a number", app, address, text)
-	}
-	return number, nil
-}
-
 // Deploy starts a release on the server at address and switches to it. out gets
-// the progress lines as they happen.
+// the progress lines as they happen. It returns once the release is live and the
+// watcher runs, which Follow then follows.
 func Deploy(address string, app App, out io.Writer) error {
 	script, err := deployScript(app)
 	if err != nil {
@@ -93,48 +78,16 @@ const joinFunction = `join() {
 }
 `
 
-// deployFunctions are the shell functions of the deploy script. They use the
-// variables app, folder and routes.
+// deployFunctions begins the deploy script, which uses the variables app, folder
+// and routes. log is for the watcher only.
 //
 // PIPE is ignored so that a lost connection cannot stop the script halfway. Only
 // say writes to the real stdout, kept as number 3, so that Docker's output never
 // mixes with the progress lines.
-const deployFunctions = `trap '' PIPE
+var deployFunctions = `trap '' PIPE
 exec 3>&1 >&2
-` + joinFunction + `say() { printf '%s\n' "$1" >&3 || true; }
-stop() { printf '%s\n' "$1" >&2; exit 1; }
-compose() { docker compose --progress quiet "$@"; }
-
-# link puts the containers of a stateful service on a network.
-# Arguments: service, network, then the --alias options.
-link() {
-	ids=$(compose -f "$folder/data.yaml" ps -q "$1") || return 1
-	network=$2
-	shift 2
-	for id in $ids; do
-		join "$@" "$network" "$id" || return 1
-	done
-}
-
-# remove takes a release away, also one that was only half made. It must never
-# delete named volumes, as all releases share them, so "down" has no -v. The one
-# of "rm" deletes only unnamed volumes, which no other release can use.
-remove() {
-	file=$folder/release-$1.yaml
-	if ! error=$(compose -f "$file" rm --stop --force -v 2>&1); then
-		printf '%s\n' "$error" >&2
-		return 1
-	fi
-	# Docker cannot delete a network that the database or Traefik is still on.
-	for network in $(docker network ls -q --filter "label=com.docker.compose.project=$app-$1"); do
-		for id in $(docker network inspect -f '{{range $id, $_ := .Containers}}{{$id}} {{end}}' "$network"); do
-			docker network disconnect "$network" "$id" || return 1
-		done
-	done
-	compose -f "$file" down --remove-orphans || return 1
-	rm -f "$file"
-}
-
+log=
+` + joinFunction + functionsScript + `
 # claim notes a domain that the routes of another app use already.
 # Arguments: domain, rule.
 claim() {
@@ -144,28 +97,6 @@ claim() {
 			printf '%s\n' "route $1 is already used by app ${other%.yml}" >&2
 			taken=yes
 		fi
-	done
-}
-
-# healthy waits until a new service answers. Traefik asks, so this also shows
-# that Traefik can reach it. Arguments: domain, url, message.
-healthy() {
-	end=$(($(date +%s) + 120))
-	until docker exec tandem-traefik wget -q -T 5 -O /dev/null --header "Host: $1" "$2" 2>/dev/null; do
-		if [ "$(date +%s)" -ge "$end" ]; then
-			printf '%s\n' "$3" >&2
-			fail
-		fi
-		sleep 1
-	done
-}
-
-# ready waits until Traefik uses the new route file.
-ready() {
-	end=$(($(date +%s) + 30))
-	until docker exec tandem-traefik wget -q -T 2 -O /dev/null "$1" 2>/dev/null; do
-		[ "$(date +%s)" -lt "$end" ] || return 1
-		sleep 0.2
 	done
 }
 `
@@ -190,6 +121,12 @@ func writeFile(path, mode string, content []byte) (string, error) {
 
 // deployScript returns the script that starts a release and switches to it.
 func deployScript(app App) (string, error) {
+	for _, route := range app.Routes {
+		// The health file has one service per line, with a tab between the parts.
+		if strings.ContainsAny(route.Domain+route.HealthPath, "\t\r\n") {
+			return "", fmt.Errorf("the route of service %s cannot have a tab or a line break", route.Service)
+		}
+	}
 	data, err := dataPart(app)
 	if err != nil {
 		return "", err
@@ -207,7 +144,11 @@ func deployScript(app App) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return script + release + switching + cleanupPart(app), nil
+	watch, err := watchPart(app)
+	if err != nil {
+		return "", err
+	}
+	return script + release + switching + watch, nil
 }
 
 // startPart checks that this deploy may go on.
@@ -216,19 +157,29 @@ func startPart(app App) string {
 	part.WriteString(scriptStart + deployFunctions)
 	fmt.Fprintf(&part, "app=%s\nfolder=%s\nroutes=%s\n",
 		quote(app.Name), quote(appFolder(app.Name)), quote(baseDir+"/traefik/routes"))
+	part.WriteString(notifyVariables(app))
 	// The files hold secrets, so only root can read them, from the start. The
 	// lock is held until the script ends.
-	fmt.Fprintf(&part, `[ "$(docker inspect -f '{{.State.Running}}' tandem-traefik 2>/dev/null)" = true ] || stop 'Traefik is not running, run tandem init first'
-install -d -m 700 "$folder"
+	part.WriteString(`[ "$(docker inspect -f '{{.State.Running}}' tandem-traefik 2>/dev/null)" = true ] || stop 'Traefik is not running, run tandem init first'
+`)
+	if app.ReleaseFile != nil {
+		part.WriteString(`command -v systemctl >/dev/null || stop 'the server needs systemd'
+docker exec tandem-traefik wget -q -T 5 -O /dev/null http://127.0.0.1:8080/metrics 2>/dev/null || stop 'Traefik has old settings, run tandem init first'
+`)
+	}
+	fmt.Fprintf(&part, `install -d -m 700 "$folder"
 umask 077
 exec 9>"$folder/lock"
 flock -n 9 || stop %s
 current=0
 if [ -f "$folder/current" ]; then current=$(cat "$folder/current"); fi
-[ "$current" = %d ] || stop %s
+[ ! -f "$folder/watching" ] || stop "release $current of $app is still being watched, wait for it or run tandem rollback"
+last=$current
+if [ -f "$folder/last" ]; then last=$(cat "$folder/last"); fi
+[ "$current" = %d ] && [ "$last" -lt %d ] || stop %s
 `,
 		quote("another deploy of "+app.Name+" is running"),
-		app.Previous,
+		app.Previous, app.Release,
 		quote("another deploy of "+app.Name+" finished in the meantime, run tandem deploy again"))
 
 	if len(app.Routes) > 0 {
@@ -287,8 +238,27 @@ func releasePart(app App) (string, error) {
 	fmt.Fprintf(&part, "if [ -f %s ]; then remove %d; fi\n", quote(path), app.Release)
 	fmt.Fprintf(&part, "say 'Starting release %d. This can take a few minutes...'\n", app.Release)
 	part.WriteString(write)
+	// A rollback to this release needs its health checks and links, also after
+	// the compose file of the user has changed.
+	var health, links strings.Builder
+	for _, route := range app.Routes {
+		if route.HealthPath != "" {
+			fmt.Fprintf(&health, "%s\t%s\n", healthURL(app, route), route.Domain)
+		}
+	}
+	for _, link := range app.Links {
+		links.WriteString(linkCommand(link, app.project(app.Release)+"_"+link.Network) + " || return 1\n")
+	}
+	for _, file := range []struct{ name, content string }{{"health", health.String()}, {"links", links.String()}} {
+		write, err := writeFile(appFolder(app.Name)+"/"+file.name+"-"+strconv.Itoa(app.Release), "600", []byte(file.content))
+		if err != nil {
+			return "", err
+		}
+		part.WriteString(write)
+	}
 	// fail shows why the new release did not start, and takes it away.
-	fmt.Fprintf(&part, "fail() {\n\t%s logs --tail 20 --no-color >&2 || true\n\tremove %d || true\n\texit 1\n}\n", compose, app.Release)
+	fmt.Fprintf(&part, "fail() {\n\t%s logs --tail 20 --no-color >&2 || true\n\tremove %d || true\n\tnotify %s\n\texit 1\n}\n",
+		compose, app.Release, quote(didNotStart(app)))
 	// create makes the networks and containers without starting them, so that
 	// the app can reach its database as soon as it starts.
 	part.WriteString(compose + " create --pull always --remove-orphans || fail\n")
@@ -304,16 +274,32 @@ func releasePart(app App) (string, error) {
 		if route.HealthPath == "" {
 			continue
 		}
-		url := fmt.Sprintf("http://%s:%d%s", app.container(route.Service), route.Port, route.HealthPath)
 		problem := fmt.Sprintf("service %s: no good answer from %s after 2 minutes", route.Service, route.HealthPath)
-		fmt.Fprintf(&part, "healthy %s %s %s\n", quote(route.Domain), quote(url), quote(problem))
+		fmt.Fprintf(&part, "healthy %s %s %s || fail\n", quote(route.Domain), quote(healthURL(app, route)), quote(problem))
 	}
 	return part.String(), nil
+}
+
+// healthURL is where the health_path of a new service is asked.
+func healthURL(app App, route Route) string {
+	return fmt.Sprintf("http://%s:%d%s", app.container(route.Service), route.Port, route.HealthPath)
+}
+
+// didNotStart is the message about a release that never got the traffic.
+func didNotStart(app App) string {
+	message := fmt.Sprintf("%s: release %d did not start", app.Name, app.Release)
+	if app.Previous > 0 {
+		message += fmt.Sprintf(", release %d keeps serving", app.Previous)
+	}
+	return message
 }
 
 // switchPart sends the traffic to the new release.
 func switchPart(app App) (string, error) {
 	var part strings.Builder
+	// The speed of the old release, to compare the new one with. Without it, the
+	// speed is not judged.
+	part.WriteString("docker exec tandem-traefik wget -q -T 5 -O - http://127.0.0.1:8080/metrics >\"$folder/baseline\" || : >\"$folder/baseline\"\n")
 	fmt.Fprintf(&part, "say 'Switching traffic to release %d...'\n", app.Release)
 	// current is written before the routes: if the script dies between the two,
 	// the next deploy must not take the live release for a leftover.
@@ -352,34 +338,11 @@ if [ -f "$routes/$app.yml" ]; then cp "$routes/$app.yml" "$folder/routes-before.
 	fi
 	%s
 	remove %d || true
+	notify %s
 	stop 'Traefik did not take the new routes'
 fi
-`, quote("http://127.0.0.1:8080"+readyPath(app)), restoreCurrent, app.Release)
+`, quote("http://127.0.0.1:8080"+readyPath(app)), restoreCurrent, app.Release, quote(didNotStart(app)))
 	return part.String(), nil
-}
-
-// cleanupPart gives the old release its drain time and removes it.
-func cleanupPart(app App) string {
-	var part strings.Builder
-	// Only a release with routes has open requests to finish.
-	if app.Previous > 0 && app.Drain > 0 {
-		seconds := (app.Drain + time.Second - 1) / time.Second // rounded up
-		fmt.Fprintf(&part, `if [ -f "$folder/routes-before.yml" ]; then
-	say 'Giving release %d %s to finish its open requests...'
-	sleep %d
-fi
-`, app.Previous, app.Drain, seconds)
-	}
-	fmt.Fprintf(&part, `rm -f "$folder/routes-before.yml"
-for old in "$folder"/release-*.yaml; do
-	number=${old##*/release-}
-	number=${number%%.yaml}
-	if [ "$number" != %d ]; then
-		remove "$number" || say "warning: could not remove release $number, the next deploy tries again"
-	fi
-done
-`, app.Release)
-	return part.String()
 }
 
 // hostRule is the rule that Traefik matches a domain with.

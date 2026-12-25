@@ -35,14 +35,14 @@ a letter or number, as Docker requires for a project name.
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `tls_email` | An email address for HTTPS certificates. `init` needs it, `validate` does not | none |
-| `bake` | How long to watch the new version before the old one is removed | `5m` |
+| `bake` | How long to watch the new version while the old one keeps running | `5m` |
 | `drain` | How long the old version gets to finish its open requests | `30s` |
 
 `bake` and `drain` take a duration with a unit, such as `30s`, `5m` or
 `1m30s`, and cannot be negative.
 
-`rollback` decides when a new version is rolled back. Tandem will check it every
-30 seconds during `bake`.
+`rollback` decides when a new version is rolled back. Tandem checks it every 30
+seconds during `bake`, as [Rollback](rollback.md) explains.
 
 | Setting in `rollback` | Meaning | Default |
 | --- | --- | --- |
@@ -63,8 +63,8 @@ The rules:
 - With `auto: true`, `bake` must be long enough for `failed_checks` checks, one
   every 30 seconds. A `bake` of `0s` means the new version is not watched.
 
-`notify` says where Tandem will send its messages. You can use Slack, Telegram,
-both or neither.
+`notify` says where Tandem sends its [messages](rollback.md#messages). You can
+use Slack, Telegram, both or neither.
 
 | Setting in `notify` | Meaning |
 | --- | --- |
@@ -83,9 +83,6 @@ The rules:
 - A setting that is left out or empty is off, without any warning.
 - A placeholder that is not set is still an error. On a computer without the
   secret, `${SLACK_WEBHOOK_URL:-}` leaves the setting empty instead.
-
-`bake`, `rollback` and `notify` are only checked for now, since `deploy` does
-not use them yet. No message is sent.
 
 A compose file can hold only one YAML document. A `---` at the very start is
 fine.

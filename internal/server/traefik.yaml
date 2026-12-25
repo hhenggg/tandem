@@ -19,6 +19,12 @@ services:
       # The default of 2s would delay every switch and rollback.
       - --providers.providersThrottleDuration=200ms
       - --ping=true
+      # The watcher of a new release reads these, on port 8080 which is not
+      # open to the outside.
+      - --metrics.prometheus=true
+      - --metrics.prometheus.addEntryPointsLabels=false
+      - --metrics.prometheus.addServicesLabels=true
+      - --metrics.prometheus.buckets=0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10
       - --global.checkNewVersion=false
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping=true"]

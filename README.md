@@ -5,9 +5,9 @@
 
 Deploy Docker Compose apps to your own server without downtime.
 
-> **Status: early development, not usable yet.** Tandem can check a compose
-> file, prepare a server and switch an app to a new release. It cannot watch real
-> requests or roll back yet.
+> **Status: early development, not ready for production.** Deploys and rollbacks
+> were tested under traffic, but only with small apps on one server. The Slack and
+> Telegram messages have not been tried with the real services yet.
 
 ## What it does
 
@@ -17,18 +17,22 @@ Deploy Docker Compose apps to your own server without downtime.
 - **Releases services together.** All services in the file, such as `web` and
   `api`, switch at the same moment. Databases keep running.
 - **Keeps the old release when the new one fails to start.**
+- **Rolls back by itself.** After the switch it watches errors, speed and health,
+  while the old release keeps running.
+- **Tells you.** It can send Slack and Telegram messages.
 - **Sets up the server.** One command installs Docker, and starts
   [Traefik](https://traefik.io/traefik/) with HTTPS certificates.
 
-Tandem works over SSH. Only Traefik and your apps keep running on the server.
+Tandem works over SSH. Only Traefik and your apps keep running on the server,
+plus a small script while a new release is watched.
 
 ## Requirements
 
 - **Your computer:** macOS or Linux, with `ssh`. To build Tandem, Go 1.27.4 or
   newer.
-- **Your server:** Ubuntu, or another Linux that has Docker 28 or newer. Ports 80
-  and 443 must be free. You log in with an SSH key, as `root` or as a user with
-  `sudo` without a password.
+- **Your server:** Ubuntu, or another Linux with systemd, `curl` and Docker 28
+  or newer. Ports 80 and 443 must be free. You log in with an SSH key, as
+  `root` or as a user with `sudo` without a password.
 - **A domain** that points to the server.
 
 ## Install
@@ -92,13 +96,20 @@ The examples below assume that `tandem` is on your `PATH`.
    https://hello.example.com
    ```
 
+   From the second release on, Tandem also
+   [watches the new one](docs/rollback.md) and goes back if it fails.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `tandem validate` | Checks the compose file. `--show` prints the files Tandem makes, **with your secrets** |
 | `tandem init` | Prepares the server: Docker, Traefik and HTTPS |
-| `tandem deploy` | Starts a new release and switches to it |
+| `tandem deploy` | Starts a new release, switches to it and watches it |
+| `tandem rollback` | Goes back to the release before the live one |
+| `tandem status` | Shows the live release and its services |
+| `tandem history` | Shows the last releases and rollbacks |
+| `tandem logs [service]` | Shows logs. `--follow` goes on until Ctrl+C |
 
 Each one reads the compose file in the current folder. Use `-f` for another file.
 
@@ -107,15 +118,19 @@ Each one reads the compose file in the current folder. Use `-f` for another file
 - [Configuration](docs/configuration.md): every setting, and placeholders
 - [Prepare a server](docs/server.md): `init`, HTTPS and SSH
 - [Deploy](docs/deploy.md): what a deploy does, and its limits
+- [Rollback](docs/rollback.md): what is watched, the messages, and **what a
+  rollback cannot undo**, such as changes to your database
+- [Daily commands](docs/commands.md): `status`, `history`, `logs`, `rollback`
 
 ## Roadmap
 
 - [x] Check and split the compose file
 - [x] Prepare a server
 - [x] Switch releases without dropping requests
-- [ ] Roll back automatically when real requests start failing
-- [ ] `status`, `history`, `logs` and a manual `rollback`
-- [ ] Slack and Telegram messages
+- [x] Roll back automatically when real requests start failing
+- [x] `status`, `history`, `logs` and a manual `rollback`
+- [x] Slack and Telegram messages
+- [ ] Run a real app with it for a while
 - [ ] Downloads and a Homebrew install
 
 ## Contributing

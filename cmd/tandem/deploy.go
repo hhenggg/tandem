@@ -40,11 +40,13 @@ func newDeployCmd() *cobra.Command {
 			if _, err := fmt.Fprintf(out, "Connecting to %s...\n", cfg.Server); err != nil {
 				return err
 			}
-			previous, err := server.CurrentRelease(cfg.Server, cfg.App)
+			previous, last, err := server.LiveRelease(cfg.Server, cfg.App)
 			if err != nil {
 				return err
 			}
-			release := previous + 1
+			// Not previous+1: after a rollback the highest numbers are not live, and a
+			// number is never used twice.
+			release := last + 1
 			files, err = config.Split(path, cfg.App, strconv.Itoa(release))
 			if err != nil {
 				return err
@@ -55,6 +57,9 @@ func newDeployCmd() *cobra.Command {
 				Release:     release,
 				Previous:    previous,
 				Drain:       cfg.Drain,
+				Bake:        cfg.Bake,
+				Rollback:    cfg.Rollback,
+				Notify:      cfg.Notify,
 				Data:        files.Data,
 				ReleaseFile: files.Release,
 				Links:       files.Links,
@@ -87,7 +92,15 @@ func newDeployCmd() *cobra.Command {
 					return err
 				}
 			}
-			return nil
+			// A first release has nothing to go back to, so it is not watched.
+			if previous > 0 && cfg.Bake > 0 {
+				if _, err := fmt.Fprintf(out, "Watching it for %s. Ctrl+C is safe, the server goes on by itself...\n", cfg.Bake); err != nil {
+					return err
+				}
+			}
+			// The server still has work to do without a watch, such as removing the
+			// old release, and may have something to say about it.
+			return server.Follow(cfg.Server, cfg.App, release, out)
 		},
 	}
 	cmd.Flags().StringVarP(&path, "file", "f", "", "compose file to deploy")

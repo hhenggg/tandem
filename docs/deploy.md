@@ -16,8 +16,11 @@ Releases are numbered 1, 2, 3 and so on, and `deploy` does this on the server:
 4. Waits until each `health_path` answers with a good status, for up to 2
    minutes.
 5. Tells Traefik to switch every domain to the new release at once.
-6. Gives the old release the `drain` time to finish its open requests, then
-   removes it.
+6. [Watches the new release](rollback.md) for the `bake` time, while the old one
+   keeps running. A first release is not watched.
+7. Stops the old release, after at least the `drain` time for its open requests,
+   and keeps it for [`tandem rollback`](commands.md#rollback). Older releases are
+   removed.
 
 All services of the release file, such as `web` and `api`, switch together. A
 file with only stateful services just runs them, and leaves releases and domains
@@ -25,7 +28,8 @@ alone.
 
 When the new release fails, `deploy` shows the last lines of its logs and removes
 it. The old release keeps serving, untouched. The same happens when Traefik does
-not take the new routes.
+not take the new routes. When the new release fails only later, with real
+requests, Tandem [rolls back](rollback.md), and `deploy` ends with an error.
 
 Keep these in mind:
 
@@ -34,6 +38,7 @@ Keep these in mind:
   both versions.
 - The data services are not part of a release. When you change one, `deploy`
   restarts it in place, so it is away for a moment.
+- You cannot deploy while a release is still being watched.
 - Only one deploy of an app can run at a time. Different apps can deploy at the
   same time.
 - Two apps on one server cannot use the same `route`. It is an error.
@@ -41,12 +46,9 @@ Keep these in mind:
   fail, unless another service waits for it with `depends_on` and
   `condition: service_completed_successfully`.
 - Once a deploy has started on the server, it goes on there even when you press
-  Ctrl+C or the connection drops. Run `tandem deploy` again to be sure: it makes
-  a new release and cleans up what was left. If it says that another deploy is
-  running, the first one is not done yet, so wait a little.
-
-There is no rollback yet, neither automatic nor by hand: `bake` and `rollback`
-are not used.
+  Ctrl+C or the connection drops. Run [`tandem status`](commands.md#status) to
+  see which release is live. If another deploy says that one is running, or that
+  a release is still being watched, wait a little.
 
 ## The two files
 

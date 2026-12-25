@@ -74,3 +74,13 @@ func findComposeFile(path string) (string, error) {
 	return "", errors.New("no compose file found (looked for " +
 		strings.Join(composeFiles, ", ") + "); use -f to choose one")
 }
+
+// loadConfig reads the settings of the compose file at path, or of the default
+// one when path is empty.
+func loadConfig(path string) (*config.Config, error) {
+	path, err := findComposeFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return config.Load(path)
+}
