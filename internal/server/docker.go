@@ -11,35 +11,32 @@ import (
 // minDocker is the oldest major version of Docker that Tandem works with.
 const minDocker = 28
 
-// scriptStart begins every script. run runs a command as root.
-const scriptStart = `set -e
-run() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
-run true || { echo "the user must be root, or able to use sudo without a password" >&2; exit 1; }
-`
+// scriptStart begins every script.
+const scriptStart = "set -e\n"
 
 // checkScript prints the lines that Check reads. version has its own line so
 // that set -e stops the script when Docker is not running.
 const checkScript = scriptStart + `. /etc/os-release
 echo "system $ID"
 if command -v docker >/dev/null; then
-	version=$(run docker version --format '{{.Server.Version}}')
+	version=$(docker version --format '{{.Server.Version}}')
 	echo "docker $version"
-	run docker ps --filter 'name=^tandem-traefik$' --format 'traefik {{.State}}'
+	docker ps --filter 'name=^tandem-traefik$' --format 'traefik {{.State}}'
 fi
-run ss -Hltnp '( sport = :80 or sport = :443 )'
+ss -Hltnp '( sport = :80 or sport = :443 )'
 `
 
 // installScript follows https://docs.docker.com/engine/install/ubuntu.
 // apt waits when Ubuntu is busy updating itself. --no-remove makes it stop
 // instead of removing packages that the user has.
-const installScript = scriptStart + `apt() { run env DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=300 "$@"; }
+const installScript = scriptStart + `apt() { env DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=300 "$@"; }
 apt update
 apt install -y ca-certificates curl
-run install -m 0755 -d /etc/apt/keyrings
-run curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-run chmod a+r /etc/apt/keyrings/docker.asc
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
 . /etc/os-release
-run tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
+tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
 Types: deb
 URIs: https://download.docker.com/linux/ubuntu
 Suites: $VERSION_CODENAME

@@ -49,7 +49,7 @@ ConnectionAttempts=5
 ServerAliveInterval=5
 --
 root@203.0.113.10
-sh
+if [ "$(id -u)" = 0 ]; then exec sh; else exec sudo -n sh; fi
 `
 	if string(got) != want {
 		t.Errorf("got arguments %q, want %q", got, want)
@@ -117,6 +117,14 @@ func TestRunWithoutSSH(t *testing.T) {
 	_, err := Run("my-server", "true")
 	want := "ssh was not found on this computer, install OpenSSH first"
 	if err == nil || err.Error() != want {
+		t.Errorf("got error %v, want %q", err, want)
+	}
+}
+
+func TestRunWithoutRoot(t *testing.T) {
+	const want = "the user must be root, or able to use sudo without a password\nsudo: a password is required"
+	fakeSSH(t, "echo 'sudo: a password is required' >&2\nexit 1\n")
+	if _, err := Run("my-server", "true"); err == nil || err.Error() != want {
 		t.Errorf("got error %v, want %q", err, want)
 	}
 }

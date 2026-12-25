@@ -4,20 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/hhenggg/tandem/internal/config"
 	"github.com/hhenggg/tandem/internal/server"
 	"github.com/spf13/cobra"
 )
 
-// onlyRelease is the only release until Tandem can switch between versions.
-const onlyRelease = "1"
-
 func newDeployCmd() *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
 		Use:   "deploy",
-		Short: "Run your app on the server (it cannot switch versions yet)",
+		Short: "Start a new release of your app and switch to it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := findComposeFile(path)
@@ -28,7 +26,9 @@ func newDeployCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			files, err := config.Split(path, cfg.App, onlyRelease)
+			// Only the server knows the number of the new release. We split with
+			// any number first, so a bad file is reported before connecting.
+			files, err := config.Split(path, cfg.App, "1")
 			if err != nil {
 				return err
 			}
@@ -36,9 +36,25 @@ func newDeployCmd() *cobra.Command {
 				return errors.New("no services found, there is nothing to deploy")
 			}
 
+			out := cmd.OutOrStdout()
+			if _, err := fmt.Fprintf(out, "Connecting to %s...\n", cfg.Server); err != nil {
+				return err
+			}
+			previous, err := server.CurrentRelease(cfg.Server, cfg.App)
+			if err != nil {
+				return err
+			}
+			release := previous + 1
+			files, err = config.Split(path, cfg.App, strconv.Itoa(release))
+			if err != nil {
+				return err
+			}
+
 			app := server.App{
 				Name:        cfg.App,
-				Release:     onlyRelease,
+				Release:     release,
+				Previous:    previous,
+				Drain:       cfg.Drain,
 				Data:        files.Data,
 				ReleaseFile: files.Release,
 				Links:       files.Links,
@@ -56,14 +72,14 @@ func newDeployCmd() *cobra.Command {
 			}
 			slices.Sort(urls)
 
-			out := cmd.OutOrStdout()
-			if _, err := fmt.Fprintf(out, "Connecting to %s...\nStarting release %s. This can take a few minutes...\n", cfg.Server, onlyRelease); err != nil {
+			if err := server.Deploy(cfg.Server, app, out); err != nil {
 				return err
 			}
-			if err := server.Deploy(cfg.Server, app); err != nil {
+			if files.Release == nil {
+				_, err := fmt.Fprintf(out, "The data services of %s are running.\n", cfg.App)
 				return err
 			}
-			if _, err := fmt.Fprintf(out, "Release %s of %s is running.\n", onlyRelease, cfg.App); err != nil {
+			if _, err := fmt.Fprintf(out, "Release %d of %s is live.\n", release, cfg.App); err != nil {
 				return err
 			}
 			for _, url := range urls {

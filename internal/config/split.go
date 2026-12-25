@@ -31,7 +31,7 @@ type Files struct {
 // Link puts a stateful service on a network of the release.
 type Link struct {
 	Service string
-	Network string   // the name Docker gives the network
+	Network string   // the network's key in the compose file, such as "default"
 	Names   []string // what the release calls the service there
 }
 
@@ -73,9 +73,8 @@ func Split(path, app, release string) (*Files, error) {
 		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
 	}
 
-	releaseName := app + "-" + release
 	slices.Sort(dataNames) // for the order of the links
-	files := Files{Links: links(project, releaseName, dataNames, releaseNames)}
+	files := Files{Links: links(project, dataNames, releaseNames)}
 	for _, name := range slices.Sorted(slices.Values(releaseNames)) {
 		if routed(project.Services[name]) {
 			files.Routed = append(files.Routed, name)
@@ -84,7 +83,7 @@ func Split(path, app, release string) (*Files, error) {
 	if files.Data, err = makeFile(project, app+"-data", dataNames, false); err != nil {
 		return nil, explain(path, app)
 	}
-	if files.Release, err = makeFile(project, releaseName, releaseNames, true); err != nil {
+	if files.Release, err = makeFile(project, app+"-"+release, releaseNames, true); err != nil {
 		return nil, explain(path, app)
 	}
 	return &files, nil
@@ -99,7 +98,7 @@ func routed(service types.ServiceConfig) bool {
 
 // links lists the networks that a stateful service shares with a release
 // service. Each file gets its own network for such a key, so deploy joins them.
-func links(project *types.Project, releaseName string, dataNames, releaseNames []string) []Link {
+func links(project *types.Project, dataNames, releaseNames []string) []Link {
 	used := map[string]bool{}
 	for _, name := range releaseNames {
 		for key := range project.Services[name].Networks {
@@ -117,7 +116,7 @@ func links(project *types.Project, releaseName string, dataNames, releaseNames [
 			if network := networks[key]; network != nil {
 				names = append(names, network.Aliases...)
 			}
-			links = append(links, Link{Service: name, Network: releaseName + "_" + key, Names: names})
+			links = append(links, Link{Service: name, Network: key, Names: names})
 		}
 	}
 	return links

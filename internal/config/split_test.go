@@ -44,7 +44,7 @@ func checkContains(t *testing.T, file []byte, want, unwanted []string) {
 	}
 }
 
-// The service settings example in the README.
+// The service settings example in docs/configuration.md.
 func TestSplitReadmeExample(t *testing.T) {
 	files := split(t, writeCompose(t, `
 x-tandem:
@@ -382,9 +382,9 @@ networks:
   private:
 `))
 	want := []Link{
-		{Service: "cache", Network: "shop-1_default", Names: []string{"cache"}},
-		{Service: "db", Network: "shop-1_back", Names: []string{"db", "database", "sql"}},
-		{Service: "db", Network: "shop-1_default", Names: []string{"db"}},
+		{Service: "cache", Network: "default", Names: []string{"cache"}},
+		{Service: "db", Network: "back", Names: []string{"db", "database", "sql"}},
+		{Service: "db", Network: "default", Names: []string{"db"}},
 	}
 	if !reflect.DeepEqual(files.Links, want) {
 		t.Errorf("got links %+v, want %+v", files.Links, want)

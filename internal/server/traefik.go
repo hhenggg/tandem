@@ -17,13 +17,13 @@ var traefikCompose string
 // changes nothing. The quotes around EOF stop the shell from changing the file.
 // The certificates folder holds private keys, so only root can open it.
 func traefikScript(email string) string {
-	return scriptStart + `run mkdir -p /var/lib/tandem/traefik/routes
-run install -d -m 700 /var/lib/tandem/traefik/certificates
-run tee /var/lib/tandem/traefik/compose.yaml >/dev/null <<'EOF'
+	return scriptStart + `mkdir -p /var/lib/tandem/traefik/routes
+install -d -m 700 /var/lib/tandem/traefik/certificates
+tee /var/lib/tandem/traefik/compose.yaml >/dev/null <<'EOF'
 ` + strings.ReplaceAll(traefikCompose, "TLS_EMAIL", email) + `EOF
-run docker compose --progress quiet -f /var/lib/tandem/traefik/compose.yaml up -d --wait --wait-timeout 90
+docker compose --progress quiet -f /var/lib/tandem/traefik/compose.yaml up -d --wait --wait-timeout 90
 ` + joinFunction + `# A new Traefik container has lost the networks of the apps, so join them again.
-networks=$(run docker network ls -q --filter label=tandem.traefik)
+networks=$(docker network ls -q --filter label=tandem.traefik)
 for network in $networks; do
 	join "$network" tandem-traefik
 done
