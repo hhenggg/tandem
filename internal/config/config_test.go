@@ -238,3 +238,16 @@ x-tandem:
 		t.Errorf("got error %q, want app not called missing", err)
 	}
 }
+
+func TestLoadServerLikeAnOption(t *testing.T) {
+	t.Setenv("TANDEM_TEST_SERVER", "-oProxyCommand=fake")
+	for _, server := range []string{"-oProxyCommand=fake", "${TANDEM_TEST_SERVER}"} {
+		t.Run(server, func(t *testing.T) {
+			got := loadProblems(t, "x-tandem:\n  app: a\n  server: "+server)
+			want := "line 3: server must be an address such as deploy@203.0.113.10"
+			if got != want {
+				t.Errorf("got error %q, want %q", got, want)
+			}
+		})
+	}
+}

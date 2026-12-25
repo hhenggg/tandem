@@ -153,6 +153,10 @@ func Load(path string) (*Config, error) {
 		appErr = fmt.Errorf("line %d: app must use only lower case letters, numbers, - and _, and start with a letter or number", s.App.Line)
 	}
 	serverErr := readText(env, &s.Server, "server", &config.Server)
+	if serverErr == nil && strings.HasPrefix(config.Server, "-") {
+		// ssh could read it as an option. It may come from a placeholder, so it is not shown.
+		serverErr = fmt.Errorf("line %d: server must be an address such as deploy@203.0.113.10", s.Server.Line)
+	}
 	bakeErr := readDuration(env, &s.Bake, "bake", &config.Bake)
 	// errors.Join below drops the nil ones.
 	problems = append(problems, appErr, serverErr,

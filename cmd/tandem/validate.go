@@ -22,12 +22,9 @@ func newValidateCmd() *cobra.Command {
 		Short: "Check the x-tandem settings in a compose file",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if path == "" {
-				found, err := findComposeFile()
-				if err != nil {
-					return err
-				}
-				path = found
+			path, err := findComposeFile(path)
+			if err != nil {
+				return err
 			}
 			cfg, err := config.Load(path)
 			if err != nil {
@@ -63,8 +60,12 @@ func printFiles(out io.Writer, files *config.Files) error {
 	return err
 }
 
-// findComposeFile returns the first default compose file in the current folder.
-func findComposeFile() (string, error) {
+// findComposeFile returns path, or when it is empty the first default compose
+// file in the current folder.
+func findComposeFile(path string) (string, error) {
+	if path != "" {
+		return path, nil
+	}
 	for _, name := range composeFiles {
 		if _, err := os.Stat(name); err == nil {
 			return name, nil

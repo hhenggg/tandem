@@ -6,7 +6,7 @@ the old one, move traffic over, and roll back automatically if real requests
 start failing.
 
 > **Status: early development, not usable yet.** The command can only check a
-> compose file so far. It cannot deploy anything.
+> compose file and connect to your server so far. It cannot deploy anything.
 
 ## Check a compose file
 
@@ -226,6 +226,35 @@ checked only where the file uses them through an alias. Tandem fills in values,
 not setting names.
 
 Do not commit `.env`, since it can hold secrets. Add it to `.gitignore`.
+
+## Connect to your server
+
+```sh
+tandem init
+```
+
+`tandem init` will get your server ready. For now it checks the compose file as
+`validate` does, connects to `server` and runs `true`, so it changes nothing on
+the server. It takes `-f` too.
+
+It uses your computer's own `ssh`, so your `~/.ssh/config` works. To use a
+certain key, give the server a name there:
+
+```
+Host my-server
+  HostName 203.0.113.10
+  User deploy
+  IdentityFile ~/.ssh/my_key
+```
+
+and use `server: my-server` in `x-tandem`.
+
+- Run `ssh <server>` once first, to check and accept the server's key.
+- Tandem never asks for a password. A key with a passphrase must be loaded into
+  `ssh-agent`.
+- For another port, use `server: ssh://deploy@203.0.113.10:2222`, or set `Port`
+  in `~/.ssh/config`.
+- It tries to connect 5 times, waiting up to 5 seconds each time.
 
 ## Build and test
 
