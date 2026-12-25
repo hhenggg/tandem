@@ -16,11 +16,23 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 )
 
+// edgeNetwork is the key of the network that a routed service shares with Traefik.
+const edgeNetwork = "tandem-edge"
+
 // Files holds the two compose files made from the user's file. One is nil when
 // it would have no services.
 type Files struct {
-	Data    []byte // the stateful services, which a release never replaces
-	Release []byte // every other service
+	Data    []byte   // the stateful services, which a release never replaces
+	Release []byte   // every other service
+	Routed  []string // the release services that have a route, sorted
+	Links   []Link   // where a release service needs to reach a stateful one
+}
+
+// Link puts a stateful service on a network of the release.
+type Link struct {
+	Service string
+	Network string   // the name Docker gives the network
+	Names   []string // what the release calls the service there
 }
 
 // Split makes the data file and the release file from the compose file at path.
@@ -61,14 +73,54 @@ func Split(path, app, release string) (*Files, error) {
 		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
 	}
 
-	var files Files
+	releaseName := app + "-" + release
+	slices.Sort(dataNames) // for the order of the links
+	files := Files{Links: links(project, releaseName, dataNames, releaseNames)}
+	for _, name := range slices.Sorted(slices.Values(releaseNames)) {
+		if routed(project.Services[name]) {
+			files.Routed = append(files.Routed, name)
+		}
+	}
 	if files.Data, err = makeFile(project, app+"-data", dataNames, false); err != nil {
 		return nil, explain(path, app)
 	}
-	if files.Release, err = makeFile(project, app+"-"+release, releaseNames, true); err != nil {
+	if files.Release, err = makeFile(project, releaseName, releaseNames, true); err != nil {
 		return nil, explain(path, app)
 	}
 	return &files, nil
+}
+
+// routed reports whether a service has a route.
+func routed(service types.ServiceConfig) bool {
+	settings, _ := service.Extensions["x-tandem"].(map[string]any)
+	route, _ := settings["route"].(string)
+	return route != ""
+}
+
+// links lists the networks that a stateful service shares with a release
+// service. Each file gets its own network for such a key, so deploy joins them.
+func links(project *types.Project, releaseName string, dataNames, releaseNames []string) []Link {
+	used := map[string]bool{}
+	for _, name := range releaseNames {
+		for key := range project.Services[name].Networks {
+			used[key] = true
+		}
+	}
+	var links []Link
+	for _, name := range dataNames {
+		networks := project.Services[name].Networks
+		for _, key := range slices.Sorted(maps.Keys(networks)) {
+			if !used[key] {
+				continue
+			}
+			names := []string{name}
+			if network := networks[key]; network != nil {
+				names = append(names, network.Aliases...)
+			}
+			links = append(links, Link{Service: name, Network: releaseName + "_" + key, Names: names})
+		}
+	}
+	return links
 }
 
 // loadOptions makes the library read a file without changing its paths or
@@ -155,6 +207,19 @@ func makeFile(project *types.Project, name string, services []string, isRelease 
 			// Only one container can have a name or a port.
 			service.ContainerName = ""
 			service.Ports = nil
+		}
+		// Traefik joins only this network, and calls the service by a name with
+		// the release in it, so names like "web" never mix between releases.
+		if isRelease && routed(project.Services[key]) {
+			if service.Networks == nil {
+				service.Networks = map[string]*types.ServiceNetworkConfig{}
+			}
+			service.Networks[edgeNetwork] = &types.ServiceNetworkConfig{Aliases: []string{name + "-" + key}}
+			if part.Networks == nil {
+				part.Networks = types.Networks{}
+			}
+			// No fixed name, so that each release gets its own.
+			part.Networks[edgeNetwork] = types.NetworkConfig{Labels: types.Labels{"tandem.traefik": "true"}}
 		}
 		part.Services[key] = service
 	}

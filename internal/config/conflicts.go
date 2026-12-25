@@ -18,6 +18,9 @@ func checkConflicts(project *types.Project, stateful map[string]bool, file []byt
 		problems = append(problems, fmt.Errorf(format, args...))
 	}
 	releaseNetworks := map[string]bool{}
+	if _, found := project.Networks[edgeNetwork]; found {
+		report("network %s: the name is used by Tandem, choose another one", edgeNetwork)
+	}
 
 	// Sorted, because Go's map order is random.
 	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
@@ -25,6 +28,15 @@ func checkConflicts(project *types.Project, stateful map[string]bool, file []byt
 		for _, volume := range service.Volumes {
 			if volume.Type == types.VolumeTypeBind && !strings.HasPrefix(volume.Source, "/") {
 				report("service %s: %s", name, notOnServer(volume.Source, file))
+			}
+		}
+
+		if routed(service) {
+			if stateful[name] {
+				report("service %s: a stateful service cannot have a route yet", name)
+			}
+			if service.NetworkMode != "" {
+				report("service %s: a route cannot be used with network_mode", name)
 			}
 		}
 

@@ -32,5 +32,6 @@ func newRootCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newValidateCmd())
 	cmd.AddCommand(newInitCmd())
+	cmd.AddCommand(newDeployCmd())
 	return cmd
 }

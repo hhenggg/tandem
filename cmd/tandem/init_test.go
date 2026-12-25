@@ -18,7 +18,7 @@ func fakeSSH(t *testing.T, script string) string {
 	if err := os.Chmod(filepath.Join(dir, "ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
+	t.Setenv("PATH", dir+":/bin:/usr/bin") // for commands such as cat
 	return ran
 }
 
@@ -28,7 +28,7 @@ const readyServer = "echo 'system ubuntu'\necho 'docker 29.9.3'\n"
 // newServer is a fake ssh script for a server that has no Docker until it is
 // installed. It tells the three scripts apart by a word in them, and notes each
 // one in the FAKE_LOG file.
-const newServer = `case "$*" in
+const newServer = `case "$(cat)" in
 *apt-get*) echo install >> "$FAKE_LOG" ;;
 *'up -d'*) echo traefik >> "$FAKE_LOG" ;;
 *)
@@ -171,7 +171,7 @@ func TestInitBusyPortStopsAfterCheck(t *testing.T) {
 func TestInitTraefikFails(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "compose.yaml", initCompose)
-	fakeSSH(t, `case "$*" in
+	fakeSSH(t, `case "$(cat)" in
 *'up -d'*) echo 'container tandem-traefik is unhealthy' >&2; exit 1 ;;
 *) `+readyServer+` ;;
 esac
@@ -199,7 +199,7 @@ func TestInitInstallFails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			writeFile(t, "compose.yaml", initCompose)
-			fakeSSH(t, `case "$*" in
+			fakeSSH(t, `case "$(cat)" in
 *apt-get*) `+tt.install+` ;;
 *) echo 'system ubuntu' ;;
 esac

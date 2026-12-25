@@ -183,3 +183,28 @@ func TestSplitHidesPathFromPlaceholder(t *testing.T) {
 		t.Errorf("got error %q, want %q", got, want)
 	}
 }
+
+func TestSplitRouteConflicts(t *testing.T) {
+	const route = "x-tandem: {route: a.com, port: 80, health_path: /}"
+	tests := []struct {
+		name     string
+		services string
+		wantErr  string
+	}{
+		{"stateful", "  db: {image: a, x-tandem: {role: stateful, route: a.com, port: 80, health_path: /}}",
+			"service db: a stateful service cannot have a route yet"},
+		{"network_mode", "  web:\n    image: a\n    network_mode: bridge\n    " + route,
+			"service web: a route cannot be used with network_mode"},
+		{"network name", "  web: {image: a, networks: [tandem-edge]}\nnetworks:\n  tandem-edge:",
+			"network tandem-edge: the name is used by Tandem, choose another one"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeCompose(t, top+"services:\n"+tt.services)
+			_, err := Split(path, "shop", "1")
+			if got := problemsOf(path, err); got != tt.wantErr {
+				t.Errorf("got error %q, want %q", got, tt.wantErr)
+			}
+		})
+	}
+}

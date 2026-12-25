@@ -11,8 +11,7 @@ import (
 // minDocker is the oldest major version of Docker that Tandem works with.
 const minDocker = 28
 
-// scriptStart begins every script. run runs a command as root. It is a function
-// because zsh, unlike sh, does not split a variable such as $sudo into words.
+// scriptStart begins every script. run runs a command as root.
 const scriptStart = `set -e
 run() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
 run true || { echo "the user must be root, or able to use sudo without a password" >&2; exit 1; }

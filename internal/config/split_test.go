@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -79,8 +80,14 @@ services:
     image: shop:v2
     networks:
       default: null
+      tandem-edge:
+        aliases:
+          - shop-1-web
 networks:
   default: {}
+  tandem-edge:
+    labels:
+      tandem.traefik: "true"
 `
 	if string(files.Data) != wantData {
 		t.Errorf("got data file:\n%s\nwant:\n%s", files.Data, wantData)
@@ -351,4 +358,39 @@ func TestLoadOneDocument(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSplitLinks(t *testing.T) {
+	files := split(t, writeCompose(t, top+`
+services:
+  web:
+    image: a
+    networks: [default, back]
+    x-tandem: {route: a.com, port: 80, health_path: /}
+  worker: {image: a}
+  hidden: {image: a, profiles: [debug], x-tandem: {route: b.com, port: 80, health_path: /}}
+  db:
+    image: a
+    x-tandem: {role: stateful}
+    networks:
+      default:
+      back: {aliases: [database, sql]}
+      private:
+  cache: {image: a, x-tandem: {role: stateful}}
+networks:
+  back:
+  private:
+`))
+	want := []Link{
+		{Service: "cache", Network: "shop-1_default", Names: []string{"cache"}},
+		{Service: "db", Network: "shop-1_back", Names: []string{"db", "database", "sql"}},
+		{Service: "db", Network: "shop-1_default", Names: []string{"db"}},
+	}
+	if !reflect.DeepEqual(files.Links, want) {
+		t.Errorf("got links %+v, want %+v", files.Links, want)
+	}
+	if !reflect.DeepEqual(files.Routed, []string{"web"}) {
+		t.Errorf("got routed %q, want only web", files.Routed)
+	}
+	checkContains(t, files.Data, nil, []string{"tandem-edge"})
 }

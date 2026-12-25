@@ -7,20 +7,23 @@ import (
 )
 
 // fakeSSH puts a shell script named ssh on the PATH instead of the real one.
-// The PATH has nothing else, so the script can use only the shell's own commands.
+// The script can also use the system's commands, such as cat.
 func fakeSSH(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
+	t.Setenv("PATH", dir+":/bin:/usr/bin")
 }
 
 func TestRun(t *testing.T) {
 	args := filepath.Join(t.TempDir(), "args")
 	t.Setenv("FAKE_ARGS", args)
+	stdin := filepath.Join(t.TempDir(), "stdin")
+	t.Setenv("FAKE_STDIN", stdin)
 	fakeSSH(t, `printf '%s\n' "$@" > "$FAKE_ARGS"
+cat > "$FAKE_STDIN"
 echo hello
 echo a warning >&2
 `)
@@ -46,10 +49,17 @@ ConnectionAttempts=5
 ServerAliveInterval=5
 --
 root@203.0.113.10
-echo hello there
+sh
 `
 	if string(got) != want {
 		t.Errorf("got arguments %q, want %q", got, want)
+	}
+	got, err = os.ReadFile(stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "main() {\necho hello there\n}\nmain </dev/null\n"; string(got) != want {
+		t.Errorf("got stdin %q, want %q", got, want)
 	}
 }
 

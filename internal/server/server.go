@@ -26,8 +26,10 @@ var hints = []struct {
 	{"Connection refused", "nothing answers on the SSH port. Check the port and that SSH runs on the server"},
 }
 
-// Run runs command on the server at address and returns what it printed.
-func Run(address, command string) (string, error) {
+// Run runs a shell script on the server at address and returns what it printed.
+// The script is sent through stdin, because it can hold secrets, and arguments
+// show in the list of processes.
+func Run(address, script string) (string, error) {
 	cmd := exec.Command("ssh",
 		// Never ask a question, so that Tandem cannot hang on one.
 		"-o", "BatchMode=yes",
@@ -35,7 +37,10 @@ func Run(address, command string) (string, error) {
 		"-o", "ConnectionAttempts=5",
 		// Notice a connection that dies midway. ssh gives up after 3 missed answers.
 		"-o", "ServerAliveInterval=5",
-		"--", address, command)
+		"--", address, "sh")
+	// As a function, sh reads all of it first, so a lost connection cannot run
+	// half a script, and the commands in it cannot read the rest of the script.
+	cmd.Stdin = strings.NewReader("main() {\n" + script + "\n}\nmain </dev/null\n")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

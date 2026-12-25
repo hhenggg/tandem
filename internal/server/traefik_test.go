@@ -32,7 +32,7 @@ func TestTraefikCompose(t *testing.T) {
 func TestStartTraefikSendsTheEmail(t *testing.T) {
 	args := filepath.Join(t.TempDir(), "args")
 	t.Setenv("FAKE_ARGS", args)
-	fakeSSH(t, `printf '%s\n' "$@" > "$FAKE_ARGS"`)
+	fakeSSH(t, `cat > "$FAKE_ARGS"`)
 
 	if err := StartTraefik("my-server", "you+tls@example.com"); err != nil {
 		t.Fatal(err)
@@ -42,6 +42,18 @@ func TestStartTraefikSendsTheEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(got), "acme.email=you+tls@example.com\n") || strings.Contains(string(got), "TLS_EMAIL") {
-		t.Errorf("got arguments %q, want the email in place of TLS_EMAIL", got)
+		t.Errorf("got script %q, want the email in place of TLS_EMAIL", got)
+	}
+}
+
+func TestStartTraefikJoinsAppNetworks(t *testing.T) {
+	script := traefikScript("you@example.com")
+	for _, want := range []string{
+		"docker network ls -q --filter label=tandem.traefik)",
+		`join "$network" tandem-traefik`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script is missing %q:\n%s", want, script)
+		}
 	}
 }

@@ -5,8 +5,9 @@ server without downtime. It is being designed to start the new version next to
 the old one, move traffic over, and roll back automatically if real requests
 start failing.
 
-> **Status: early development, not usable yet.** The command can only check a
-> compose file and get your server ready so far. It cannot deploy anything.
+> **Status: early development, not usable yet.** So far the command can check a
+> compose file, get your server ready and run one release of your app. It cannot
+> switch versions or roll back.
 
 ## Check a compose file
 
@@ -91,8 +92,8 @@ The rules:
 - A placeholder that is not set is still an error. On a computer without the
   secret, `${SLACK_WEBHOOK_URL:-}` leaves the setting empty instead.
 
-`bake`, `drain`, `rollback` and `notify` are only checked for now,
-since Tandem cannot deploy yet. No message is sent.
+`bake`, `drain`, `rollback` and `notify` are only checked for now, since
+`deploy` does not use them yet. No message is sent.
 
 A compose file can hold only one YAML document. A `---` at the very start is
 fine.
@@ -133,8 +134,8 @@ The rules:
   with its own `test`. A check that is only in the image does not count.
 - Two services cannot use the same `route`.
 - `build` is not supported. Use a ready-made image instead.
-
-These settings are only checked for now.
+- A `stateful` service cannot have a `route` yet.
+- A service with a `route` cannot use `network_mode`.
 
 ### The two files
 
@@ -167,9 +168,11 @@ The files are what Docker would read, with these changes:
 - Named volumes keep one name, such as `shop_uploads`, so the old and new
   release use the same data at the same time. Make a service `stateful` if two
   copies of it cannot safely share a volume, such as one that writes to SQLite.
-- Each file, and so each release, gets its own default network. This means
-  that, in these files, a release service cannot yet reach a stateful one over
-  the default network. Connecting the two files' networks comes with deploy.
+- Each file, and so each release, gets its own default network. `deploy` puts a
+  stateful service on each network of the release that it shares with a release
+  service, so they reach each other by the usual names.
+- A release service with a `route` also joins a network named `tandem-edge`,
+  which Traefik joins too. There it is called `<app>-<release>-<service>`.
 - Services with `profiles` are left out.
 
 `tandem validate` reports an error for what cannot work yet:
@@ -284,6 +287,37 @@ and use `server: my-server` in `x-tandem`.
 - For another port, use `server: ssh://deploy@203.0.113.10:2222`, or set `Port`
   in `~/.ssh/config`.
 - It tries to connect 5 times, waiting up to 5 seconds each time.
+
+## Deploy
+
+```sh
+tandem deploy
+```
+
+Run `tandem init` first. `deploy` then does this on the server:
+
+1. Writes the two files to `/var/lib/tandem/apps/<app>`. They hold your secrets,
+   and only `root` can read them.
+2. Starts the data file, and waits until its services are running and healthy.
+3. Pulls the images of the release file and starts it. The server must be able
+   to pull them, so log in there first for a private registry.
+4. Waits until each `health_path` answers with a good status, for up to 2
+   minutes.
+5. Tells Traefik which domain goes to which service.
+
+When the release does not start, `deploy` shows the last lines of its logs and
+leaves Traefik's routes as they were. It takes `-f` too.
+
+A one-off service that runs and stops, such as a migration, makes `deploy`
+fail, unless another service waits for it with `depends_on` and
+`condition: service_completed_successfully`.
+
+Two apps on one server must not use the same `route`. Tandem does not check that
+yet.
+
+There is only release `1` for now, and another `deploy` updates it in place, so
+a short interruption is possible. There is no switching between versions and no
+rollback yet.
 
 ## Build and test
 
