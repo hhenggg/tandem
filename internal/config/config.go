@@ -49,6 +49,9 @@ type composeFile struct {
 	Other map[string]any `yaml:",inline"`
 }
 
+// appName matches the names Docker accepts for a project.
+var appName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
 // These match the YAML library's messages that name Go types.
 var (
 	unknownSetting = regexp.MustCompile(`(?s)^(line \d+): field (.+) not found in type config\.settings$`)
@@ -120,6 +123,10 @@ func Load(path string) (*Config, error) {
 	s := file.Tandem
 	config := &Config{Bake: defaultBake, Drain: defaultDrain}
 	appErr := readText(env, &s.App, "app", &config.App)
+	if appErr == nil && config.App != "" && !appName.MatchString(config.App) {
+		// The name is not shown, as it may come from a placeholder.
+		appErr = fmt.Errorf("line %d: app must use only lower case letters, numbers, - and _, and start with a letter or number", s.App.Line)
+	}
 	serverErr := readText(env, &s.Server, "server", &config.Server)
 	// errors.Join below drops the nil ones.
 	problems = append(problems, appErr, serverErr,
@@ -137,6 +144,7 @@ func Load(path string) (*Config, error) {
 	services, serviceProblems := readServices(env, &file.Services)
 	config.Services = services
 	problems = append(problems, serviceProblems...)
+	problems = append(problems, env.checkPlaceholders(data)...)
 	if err := errors.Join(problems...); err != nil {
 		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
 	}

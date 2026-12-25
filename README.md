@@ -11,8 +11,8 @@ start failing.
 ## Check a compose file
 
 `tandem validate` checks that the top-level `x-tandem` block has the `app` and
-`server` settings, and checks the settings of each service. It reports unknown
-settings and bad values:
+`server` settings, checks the settings of each service, and checks that Docker's
+library can read the file. It reports unknown settings and bad values:
 
 ```yaml
 x-tandem:
@@ -22,6 +22,9 @@ x-tandem:
   bake: 5m # optional
   drain: 30s # optional
 ```
+
+`app` can use only lower case letters, numbers, `-` and `_`, and must start with
+a letter or number, as Docker requires for a project name.
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
@@ -72,10 +75,50 @@ The rules:
 
 These settings are only checked for now.
 
+### The two files
+
+Tandem splits your compose file in two:
+
+- The **data file** has the services with `role: stateful`. A release never
+  replaces them. Its project name is `<app>-data`, such as `shop-data`.
+- The **release file** has every other service. Each release gets a new one,
+  with a project name such as `shop-1`.
+
+A file with no services is not made. To see both files:
+
+```sh
+tandem validate --show
+```
+
+**Warning:** `--show` prints your secret values, such as passwords from `.env`
+and `env_file`. Do not paste its output where others can read it, or save it in
+git or in CI logs.
+
+The files are what Docker would read, with these changes:
+
+- Placeholders, `env_file` and `label_file` are filled in, and `$` is written as
+  `$$`. A variable listed under `environment` with no value, and not set here,
+  is dropped.
+- `x-tandem` settings are removed.
+- In the release file, `container_name` and `ports` are removed, since the old
+  and new release run at the same time.
+- `depends_on` is removed when it points at a service in the other file.
+- Named volumes keep one name, such as `shop_uploads`, so the old and new
+  release use the same data at the same time. Make a service `stateful` if two
+  copies of it cannot safely share a volume, such as one that writes to SQLite.
+- Each file, and so each release, gets its own default network. A network that
+  you named yourself, or an external one, keeps its name. This means that, in
+  these files, a release service cannot yet reach a stateful one over the default
+  network. Connecting the two files' networks comes with deploy.
+- Services with `profiles` are left out.
+
+Files next to the compose file, such as `./nginx.conf`, are **not copied or
+checked yet**. Their paths stay as you wrote them.
+
 ### Placeholders
 
-An `x-tandem` value can use `${NAME}`. Tandem fills it in from your terminal's
-environment, or from a `.env` file next to the compose file:
+A value in the compose file can use `${NAME}`. Tandem fills it in from your
+terminal's environment, or from a `.env` file next to the compose file:
 
 ```yaml
 x-tandem:
@@ -108,8 +151,10 @@ Placeholders and `.env` work as they do in Docker Compose:
   needs them.
 
 Unlike Docker, Tandem reports an error for a `${NAME}` that is not set, instead
-of leaving it blank. Inside a default, as in `${A:-${B}}`, it is left blank.
-Tandem only fills in `x-tandem` values, not setting names.
+of leaving it blank. This covers Docker's own settings as well as `x-tandem`.
+Inside a default, as in `${A:-${B}}`, it is left blank. Other `x-` blocks are
+checked only where the file uses them through an alias. Tandem fills in values,
+not setting names.
 
 Do not commit `.env`, since it can hold secrets. Add it to `.gitignore`.
 

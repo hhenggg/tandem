@@ -122,20 +122,18 @@ func TestLoadHealthcheckPlaceholders(t *testing.T) {
 	tests := []struct {
 		name        string
 		healthcheck string
-		value       string // of TANDEM_TEST_CHECK, "" leaves it unset
+		value       string // of TANDEM_TEST_CHECK
 		want        bool
 	}{
 		{"disable true", `{test: curl, disable: "${TANDEM_TEST_CHECK}"}`, "true", false},
 		{"disable On", `{test: curl, disable: "${TANDEM_TEST_CHECK}"}`, "On", false},
-		{"disable unset", `{test: curl, disable: "${TANDEM_TEST_CHECK}"}`, "", true},
+		{"disable empty", `{test: curl, disable: "${TANDEM_TEST_CHECK}"}`, "", true},
 		{"test list NONE", `{test: ["${TANDEM_TEST_CHECK}"]}`, "NONE", false},
-		{"test text unset", `{test: "${TANDEM_TEST_CHECK}"}`, "", false},
+		{"test text empty", `{test: "${TANDEM_TEST_CHECK}"}`, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.value != "" {
-				t.Setenv("TANDEM_TEST_CHECK", tt.value)
-			}
+			t.Setenv("TANDEM_TEST_CHECK", tt.value)
 			_, err := Load(writeCompose(t, web("x-tandem: {route: a.com, port: 1}\n    healthcheck: "+tt.healthcheck)))
 			if (err == nil) != tt.want {
 				t.Errorf("got error %v, want healthcheck %v", err, tt.want)
@@ -166,6 +164,7 @@ TANDEM_TEST_DOMAIN=App.example.com
 TANDEM_TEST_PORT=3000
 TANDEM_TEST_HEALTH=/health
 TANDEM_TEST_ROLE=stateful
+TANDEM_TEST_TAG=v2
 `)
 	t.Setenv("TANDEM_TEST_APP", "from-terminal")
 
@@ -221,13 +220,13 @@ services:
 func TestLoadPlaceholderStaysText(t *testing.T) {
 	for _, value := range []string{"a: [b]", "x # y", "null"} {
 		t.Run(value, func(t *testing.T) {
-			t.Setenv("TANDEM_TEST_APP", value)
-			got, err := Load(writeCompose(t, "x-tandem:\n  app: ${TANDEM_TEST_APP}\n  server: s"))
+			t.Setenv("TANDEM_TEST_EMAIL", value)
+			got, err := Load(writeCompose(t, "x-tandem:\n  app: a\n  server: s\n  tls_email: ${TANDEM_TEST_EMAIL}"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.App != value {
-				t.Errorf("got app %q, want %q", got.App, value)
+			if got.TLSEmail != value {
+				t.Errorf("got tls_email %q, want %q", got.TLSEmail, value)
 			}
 		})
 	}

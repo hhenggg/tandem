@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -15,6 +16,7 @@ var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yaml"
 
 func newValidateCmd() *cobra.Command {
 	var path string
+	var show bool
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Check the x-tandem settings in a compose file",
@@ -27,15 +29,38 @@ func newValidateCmd() *cobra.Command {
 				}
 				path = found
 			}
-			if _, err := config.Load(path); err != nil {
+			cfg, err := config.Load(path)
+			if err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s is valid\n", path)
+			// Also run when nothing is shown, to report what Docker rejects.
+			files, err := config.Split(path, cfg.App, "1")
+			if err != nil {
+				return err
+			}
+			if show {
+				return printFiles(cmd.OutOrStdout(), files)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s is valid\n", path)
 			return err
 		},
 	}
 	cmd.Flags().StringVarP(&path, "file", "f", "", "compose file to check")
+	cmd.Flags().BoolVar(&show, "show", false, "print the files Tandem would make, including secret values")
 	return cmd
+}
+
+// printFiles writes the files as two YAML documents.
+func printFiles(out io.Writer, files *config.Files) error {
+	var documents []string
+	if files.Data != nil {
+		documents = append(documents, "# Data file: a release never replaces it\n"+string(files.Data))
+	}
+	if files.Release != nil {
+		documents = append(documents, "# Release file: every release gets a new one\n"+string(files.Release))
+	}
+	_, err := io.WriteString(out, strings.Join(documents, "---\n"))
+	return err
 }
 
 // findComposeFile returns the first default compose file in the current folder.

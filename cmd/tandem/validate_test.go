@@ -104,3 +104,65 @@ func TestValidateErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateShow(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "compose.yaml", validCompose+`
+services:
+  web: {image: a, environment: {PASSWORD: fake-password}}
+  db: {image: b, x-tandem: {role: stateful}}
+`)
+
+	out, err := run(t, "validate", "--show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `# Data file: a release never replaces it
+name: shop-data
+services:
+  db:
+    image: b
+    networks:
+      default: null
+networks:
+  default: {}
+---
+# Release file: every release gets a new one
+name: shop-1
+services:
+  web:
+    environment:
+      PASSWORD: fake-password
+    image: a
+    networks:
+      default: null
+networks:
+  default: {}
+`
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+func TestValidateShowOneFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "compose.yaml", validCompose+"services:\n  web: {image: a}\n")
+
+	out, err := run(t, "validate", "--show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "# Release file") || strings.Contains(out, "---") {
+		t.Errorf("got %q, want only the release file", out)
+	}
+}
+
+func TestValidateReportsDockerProblems(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "compose.yaml", validCompose+"services:\n  web: {image: a, prots: 1}\n")
+
+	_, err := run(t, "validate")
+	if err == nil || !strings.Contains(err.Error(), `services.web: unknown setting "prots"`) {
+		t.Errorf("got error %v, want the unknown setting", err)
+	}
+}

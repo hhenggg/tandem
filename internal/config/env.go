@@ -132,8 +132,62 @@ func (env environment) fill(node *yaml.Node, name string) (*yaml.Node, error) {
 	return filled, nil
 }
 
-// expanded fills in a value from Docker's own settings when it is text. Problems
-// there are Docker's to report, and a name that is not set counts as empty.
+// checkPlaceholders lists what is wrong with the placeholders in every value of
+// the file, so that Docker's own settings are checked too.
+func (env environment) checkPlaceholders(data []byte) []error {
+	var problems []error
+	// An anchored value is checked once, and one that holds itself cannot loop.
+	seen := map[*yaml.Node]bool{}
+	var walk func(node *yaml.Node, name string)
+	walk = func(node *yaml.Node, name string) {
+		if node.Kind == yaml.AliasNode {
+			node = node.Alias
+		}
+		if seen[node] {
+			return
+		}
+		seen[node] = true
+
+		switch node.Kind {
+		case yaml.ScalarNode:
+			if _, err := env.fill(node, name); err != nil {
+				problems = append(problems, err)
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				key := node.Content[i].Value
+				// x-tandem is checked already. Other x- blocks are templates,
+				// which are checked where an alias uses them.
+				if strings.HasPrefix(key, "x-") {
+					continue
+				}
+				child := name
+				if key != "<<" { // a merge adds no level
+					child = strings.TrimPrefix(name+"."+key, ".")
+				}
+				walk(node.Content[i+1], child)
+			}
+		default: // a document or a list
+			for _, child := range node.Content {
+				walk(child, name)
+			}
+		}
+	}
+
+	// A file can hold several YAML documents. A broken one ends the loop, and is
+	// reported when Docker's library reads the file.
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var document yaml.Node
+		if decoder.Decode(&document) != nil {
+			return problems
+		}
+		walk(&document, "")
+	}
+}
+
+// expanded fills in a value from Docker's own settings when it is text. Its
+// problems are ignored here, as checkPlaceholders reports them.
 func (env environment) expanded(value any) any {
 	text, ok := value.(string)
 	if !ok {
