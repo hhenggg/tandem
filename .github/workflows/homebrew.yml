@@ -1,0 +1,49 @@
+name: Homebrew
+
+# Runs when the owner publishes a draft release. Before that the downloads are
+# not public, and brew would not find them.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# One update of the tap at a time.
+concurrency:
+  group: homebrew-tap
+
+jobs:
+  formula:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: hhenggg/homebrew-tap
+          path: tap
+          # A deploy key with write access to the tap and nothing else.
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+      - name: Download the checksums
+        run: gh release download "$TAG" --pattern checksums.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Write the formula
+        run: |
+          mkdir -p tap/Formula
+          sh .github/homebrew/formula.sh "$TAG" checksums.txt > tap/Formula/tandem.rb
+      - name: Push it to the tap
+        working-directory: tap
+        run: |
+          git add Formula/tandem.rb
+          if git diff --cached --quiet; then
+            echo "The formula has not changed."
+            exit 0
+          fi
+          git -c user.name="tandem release" -c user.email="release@example.com" commit -m "tandem $TAG"
+          git push
