@@ -18,13 +18,15 @@ const (
 	defaultDrain = 30 * time.Second
 )
 
-// Config holds the settings in the top-level x-tandem block.
+// Config holds Tandem's settings: the top-level x-tandem block and the x-tandem
+// block of each service.
 type Config struct {
 	App      string
 	Server   string
 	TLSEmail string
-	Bake     time.Duration // how long to watch the new version before the old one is removed
-	Drain    time.Duration // how long the old version gets to finish its open requests
+	Bake     time.Duration      // how long to watch the new version before the old one is removed
+	Drain    time.Duration      // how long the old version gets to finish its open requests
+	Services map[string]Service // every service by name, with or without x-tandem
 }
 
 // settings is the x-tandem block as written. The values stay undecoded so that
@@ -39,8 +41,9 @@ type settings struct {
 
 // composeFile lists the parts of a compose file that Tandem reads.
 type composeFile struct {
-	Tandem *settings `yaml:"x-tandem"`
-	// Other accepts Docker's own top-level keys (services, volumes, ...), so
+	Tandem   *settings `yaml:"x-tandem"`
+	Services yaml.Node `yaml:"services"`
+	// Other accepts Docker's other top-level keys (volumes, networks, ...), so
 	// strict decoding only rejects unknown settings inside x-tandem.
 	Other map[string]any `yaml:",inline"`
 }
@@ -48,20 +51,29 @@ type composeFile struct {
 // These match the YAML library's messages that name Go types.
 var (
 	unknownSetting = regexp.MustCompile(`(?s)^(line \d+): field (.+) not found in type config\.settings$`)
-	notSettings    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.settings$`)
+	notSettings    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.(settings|serviceSettings)$`)
 	notFile        = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.composeFile$`)
 	notTextKey     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into string$`)
+	notService     = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into config\.serviceBlock$`)
+	notServices    = regexp.MustCompile(`(?s)^(line \d+): cannot unmarshal .* into map\[string\]yaml\.Node$`)
+	alreadySet     = regexp.MustCompile(`(?s)^(line \d+): field (.+) already set in type config\.\w+$`)
+	// This one comes from an unquoted template such as {{ x }}.
+	badMapKey = regexp.MustCompile(`(?s)^yaml: invalid map key: .*$`)
 )
 
 // plainMessage rewords a YAML library message for someone who does not know Go.
 func plainMessage(msg string) string {
 	msg = unknownSetting.ReplaceAllString(msg, `$1: unknown setting "$2" in x-tandem`)
+	msg = alreadySet.ReplaceAllString(msg, `$1: setting "$2" is already set`)
 	msg = notSettings.ReplaceAllString(msg, `$1: x-tandem must be a block of settings`)
+	msg = notService.ReplaceAllString(msg, `$1: must be a block of settings, not a list or plain text`)
+	msg = notServices.ReplaceAllString(msg, `$1: services must be a block of services`)
+	msg = badMapKey.ReplaceAllString(msg, `a setting name must be text`)
 	msg = notFile.ReplaceAllString(msg, `$1: the file must be a block of settings, not a list or plain text`)
 	return notTextKey.ReplaceAllString(msg, `$1: a setting name must be text`)
 }
 
-// Load reads the compose file at path and returns its x-tandem settings.
+// Load reads the compose file at path and returns Tandem's settings.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -114,6 +126,9 @@ func Load(path string) (*Config, error) {
 	if allRead && appErr == nil && config.App == "" {
 		problems = append(problems, errors.New("no app config found in x-tandem"))
 	}
+	services, serviceProblems := readServices(&file.Services)
+	config.Services = services
+	problems = append(problems, serviceProblems...)
 	if err := errors.Join(problems...); err != nil {
 		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
 	}

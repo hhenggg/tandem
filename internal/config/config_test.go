@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,12 +33,13 @@ services:
 		t.Fatal(err)
 	}
 	want := Config{
-		App:    "shop",
-		Server: "deploy@203.0.113.10",
-		Bake:   5 * time.Minute,
-		Drain:  30 * time.Second,
+		App:      "shop",
+		Server:   "deploy@203.0.113.10",
+		Bake:     5 * time.Minute,
+		Drain:    30 * time.Second,
+		Services: map[string]Service{"web": {}},
 	}
-	if *got != want {
+	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("got %+v, want %+v", *got, want)
 	}
 }
@@ -163,8 +165,8 @@ func TestLoadOptionalSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := Config{App: "a", Server: "s", TLSEmail: tt.wantEmail, Bake: tt.wantBake, Drain: tt.wantDrain}
-			if *got != want {
+			want := Config{App: "a", Server: "s", TLSEmail: tt.wantEmail, Bake: tt.wantBake, Drain: tt.wantDrain, Services: map[string]Service{}}
+			if !reflect.DeepEqual(*got, want) {
 				t.Errorf("got %+v, want %+v", *got, want)
 			}
 		})

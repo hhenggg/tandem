@@ -10,8 +10,9 @@ start failing.
 
 ## Check a compose file
 
-`tandem validate` checks that the `x-tandem` block has the `app` and `server`
-settings, no unknown ones, and no values of the wrong kind:
+`tandem validate` checks that the top-level `x-tandem` block has the `app` and
+`server` settings, and checks the settings of each service. It reports unknown
+settings and bad values:
 
 ```yaml
 x-tandem:
@@ -35,6 +36,41 @@ since Tandem cannot deploy yet.
 The command reads `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
 `docker-compose.yml` from the current folder, whichever it finds first. Use `-f`
 to check another file.
+
+### Service settings
+
+A service can have its own `x-tandem` block:
+
+```yaml
+services:
+  web:
+    image: shop:v2
+    x-tandem:
+      route: app.example.com
+      port: 3000
+      health_path: /health
+  db:
+    image: postgres:17
+    x-tandem:
+      role: stateful
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `route` | The domain where people reach the service. Leave it out for no public address |
+| `port` | The port the app listens on inside the container, from `1` to `65535` |
+| `health_path` | The URL path that answers when the app is ready. It starts with `/` |
+| `role` | `stateful` for a service that keeps data, such as a database. Leave it out otherwise |
+
+The rules:
+
+- A service with a `route` needs a `port`.
+- A service with a `route` needs a `health_path`, or a Docker `healthcheck`
+  with its own `test`. A check that is only in the image does not count.
+- Two services cannot use the same `route`.
+- `build` is not supported. Use a ready-made image instead.
+
+These settings are only checked for now.
 
 ## Build and test
 
