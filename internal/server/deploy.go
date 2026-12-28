@@ -28,6 +28,24 @@ type App struct {
 	Bake        time.Duration // how long the new release is watched
 	Rollback    config.Rollback
 	Notify      config.Notify
+	Canary      []int  // share of traffic in percent at each step before 100, such as 10, 50
+	LiveRoutes  []byte // Tandem's live Traefik route file, nil when there is none
+}
+
+// HasCanary reports whether the new release gets the traffic in steps. Without
+// a domain that both releases have, there is nothing to split.
+func (app App) HasCanary() bool {
+	if app.ReleaseFile == nil || len(app.Canary) == 0 || app.Previous == 0 {
+		return false
+	}
+	// deployScript reports the error.
+	live, err := liveRoutes(app.LiveRoutes)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(app.Routes, func(route Route) bool {
+		return slices.ContainsFunc(live, func(old liveRoute) bool { return old.domain == route.Domain })
+	})
 }
 
 // Route is a service that people reach through Traefik.
@@ -59,6 +77,11 @@ func Deploy(address string, app App, out io.Writer) error {
 	script, err := deployScript(app)
 	if err != nil {
 		return err
+	}
+	if len(app.Canary) > 0 && app.Previous > 0 && !app.HasCanary() {
+		if _, err := fmt.Fprintln(out, "No canary: the live release has none of these domains, so all traffic switches at once."); err != nil {
+			return err
+		}
 	}
 	return stream(address, script, out)
 }
@@ -127,6 +150,13 @@ func deployScript(app App) (string, error) {
 			return "", fmt.Errorf("the route of service %s cannot have a tab or a line break", route.Service)
 		}
 	}
+	// A route file that cannot be read must not turn a canary into a switch of
+	// all the traffic at once.
+	if len(app.Canary) > 0 && app.Previous > 0 {
+		if _, err := liveRoutes(app.LiveRoutes); err != nil {
+			return "", err
+		}
+	}
 	data, err := dataPart(app)
 	if err != nil {
 		return "", err
@@ -140,7 +170,13 @@ func deployScript(app App) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	switching, err := switchPart(app)
+	// With a canary the watcher makes every change to the traffic.
+	var switching string
+	if app.HasCanary() {
+		switching, err = canaryPart(app)
+	} else {
+		switching, err = switchPart(app)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -173,9 +209,10 @@ exec 9>"$folder/lock"
 flock -n 9 || stop %s
 current=0
 if [ -f "$folder/current" ]; then current=$(cat "$folder/current"); fi
-[ ! -f "$folder/watching" ] || stop "release $current of $app is still being watched, wait for it or run tandem rollback"
 last=$current
 if [ -f "$folder/last" ]; then last=$(cat "$folder/last"); fi
+# last and not current, as during a canary the old release is still current.
+[ ! -f "$folder/watching" ] || stop "release $last of $app is still being watched, wait for it or run tandem rollback"
 [ "$current" = %d ] && [ "$last" -lt %d ] || stop %s
 `,
 		quote("another deploy of "+app.Name+" is running"),
@@ -342,6 +379,35 @@ if [ -f "$routes/$app.yml" ]; then cp "$routes/$app.yml" "$folder/routes-before.
 	stop 'Traefik did not take the new routes'
 fi
 `, quote("http://127.0.0.1:8080"+readyPath(app)), restoreCurrent, app.Release, quote(didNotStart(app)))
+	return part.String(), nil
+}
+
+// canaryPart writes the route file of each step, which the watcher puts in place
+// one after another.
+func canaryPart(app App) (string, error) {
+	live, err := liveRoutes(app.LiveRoutes)
+	if err != nil {
+		return "", err
+	}
+	var part strings.Builder
+	add := func(share int, routes []byte, err error) error {
+		if err != nil {
+			return err
+		}
+		write, err := writeFile(appFolder(app.Name)+"/step-"+strconv.Itoa(share)+".yml", "600", routes)
+		part.WriteString(write)
+		return err
+	}
+	for _, share := range app.Canary {
+		routes, err := canaryRouteFile(app, live, share)
+		if err := add(share, routes, err); err != nil {
+			return "", err
+		}
+	}
+	routes, err := routeFile(app)
+	if err := add(100, routes, err); err != nil {
+		return "", err
+	}
 	return part.String(), nil
 }
 

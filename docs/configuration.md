@@ -12,6 +12,7 @@ x-tandem:
   app: shop
   server: deploy@203.0.113.10
   tls_email: you@example.com # needed by init
+  canary: [10%, 50%] # optional
   bake: 5m # optional
   drain: 30s # optional
   rollback: # optional
@@ -35,7 +36,8 @@ a letter or number, as Docker requires for a project name.
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `tls_email` | An email address for HTTPS certificates. `init` needs it, `validate` does not | none |
-| `bake` | How long to watch the new version while the old one keeps running | `5m` |
+| `canary` | The [canary steps](canary.md): the new version gets the traffic bit by bit, such as `[10%, 50%]` | none |
+| `bake` | How long to watch the new version while the old one keeps running, with `canary` at each step | `5m` |
 | `drain` | How long the old version gets to finish its open requests | `30s` |
 
 `bake` and `drain` take a duration with a unit, such as `30s`, `5m` or

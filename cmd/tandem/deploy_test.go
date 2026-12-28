@@ -153,3 +153,46 @@ func TestDeployNothing(t *testing.T) {
 		})
 	}
 }
+
+// liveFile is the route file of release 1, in which web has the domain.
+func liveFile(domain string) string {
+	return `http:
+  routers:
+    shop-1-web: {rule: Host(` + "`" + domain + "`" + `), service: shop-1-web}
+  services:
+    shop-1-web: {loadBalancer: {servers: [{url: "http://shop-1-web:80"}]}}`
+}
+
+func TestDeployCanary(t *testing.T) {
+	const (
+		starting = "Starting release 2.\n"
+		steps    = "Release 2 is ready. It gets the traffic in steps: 10%, 50%, 100%, each watched for 5m0s.\n"
+		noCanary = "No canary: the live release has none of these domains, so all traffic switches at once.\n"
+		live     = "Release 2 of shop is live.\n"
+		safe     = "Ctrl+C is safe, the server goes on by itself...\n"
+	)
+	for _, tt := range []struct {
+		name, numbers, release, want string
+	}{
+		{"steps", "1 1\n" + liveFile("b.example.com"), "2",
+			starting + steps + deployURLs + safe},
+		{"no shared domain", "1 1\n" + liveFile("old.example.com"), "2",
+			noCanary + starting + live + deployURLs + watching},
+		{"first release", "0 0", "1",
+			"Starting release 1.\nRelease 1 of shop is live.\n" + deployURLs},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			writeFile(t, "compose.yaml", strings.Replace(deployCompose, "services:", "  canary: [10%, 50%]\nservices:", 1))
+			fakeSSH(t, deployServer(tt.numbers, tt.release, "ok"))
+
+			out, err := run(t, "deploy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := connectingDeploy + tt.want + "from the watcher\n"; out != want {
+				t.Errorf("got %q, want %q", out, want)
+			}
+		})
+	}
+}

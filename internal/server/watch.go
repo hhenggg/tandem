@@ -56,6 +56,14 @@ func watchScript(app App) string {
 	for _, route := range app.Routes {
 		services = append(services, route.Service)
 	}
+	// The shares of traffic of a canary, such as "10 50 100".
+	var steps string
+	if app.HasCanary() {
+		for _, share := range app.Canary {
+			steps += strconv.Itoa(share) + " "
+		}
+		steps += "100"
+	}
 	number := func(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }
 
 	var script strings.Builder
@@ -67,6 +75,7 @@ func watchScript(app App) string {
 		app.Rollback.Auto, number(app.Rollback.FailErrorRate), number(app.Rollback.InstantErrorRate),
 		number(app.Rollback.MaxLatencyIncrease), app.Rollback.FailedChecks, app.Rollback.MinRequests)
 	fmt.Fprintf(&script, "services=%s\n", quote(strings.Join(services, " ")))
+	fmt.Fprintf(&script, "steps=%s\n", quote(steps))
 	script.WriteString(notifyVariables(app))
 	fmt.Fprintf(&script, "judge=%s\n", quote(judgeProgram))
 	script.WriteString(joinFunction + functionsScript + watcherScript)
@@ -92,7 +101,7 @@ WantedBy=multi-user.target
 `
 }
 
-// watchPart records the switch and hands the rest of the work to the watcher.
+// watchPart records the release and hands the rest of the work to the watcher.
 func watchPart(app App) (string, error) {
 	folder := appFolder(app.Name)
 	unit, err := writeFile(folder+"/watch.service", "644", []byte(unitFile(app.Name)))
@@ -104,18 +113,36 @@ func watchPart(app App) (string, error) {
 		return "", err
 	}
 
+	canary := app.HasCanary()
 	var part strings.Builder
-	fmt.Fprintf(&part, `put "$folder/last" %d
-if [ -f "$folder/routes-before.yml" ]; then
+	fmt.Fprintf(&part, `put "$folder/last" %d`+"\n", app.Release)
+	if canary {
+		fmt.Fprintf(&part, "record 'release %d started with %d%% of the traffic'\n", app.Release, app.Canary[0])
+	} else {
+		fmt.Fprintf(&part, `if [ -f "$folder/routes-before.yml" ]; then
 	mv "$folder/routes-before.yml" "$folder/routes-previous.yml"
 else
 	rm -f "${folder:?}/routes-previous.yml"
 fi
 record 'release %d live'
-rm -f "${folder:?}/rolling-back" "${folder:?}/warned" "${folder:?}/result" "${folder:?}/restart-counts" "${folder:?}/metrics"
-: >"$folder/watch.log"
-`, app.Release, app.Release)
+`, app.Release)
+	}
+	part.WriteString(`rm -f "${folder:?}/rolling-back" "${folder:?}/warned" "${folder:?}/result" "${folder:?}/restart-counts" "${folder:?}/metrics"
+`)
+	if canary {
+		part.WriteString(`rm -f "${folder:?}/canary" "${folder:?}/baseline" "${folder:?}/start" "${folder:?}/judged"
+`)
+	}
+	part.WriteString(`: >"$folder/watch.log"
+`)
 	part.WriteString(unit + watcher)
+	// The routes to go back to. Written only after the new watcher, as the one of
+	// the live release needs the older file until then.
+	if canary {
+		part.WriteString(`cp "$routes/$app.yml" "$folder/routes-previous.yml.tmp"
+mv "$folder/routes-previous.yml.tmp" "$folder/routes-previous.yml"
+`)
+	}
 
 	// previous says which release tandem rollback goes back to.
 	if app.Previous > 0 {
@@ -130,12 +157,27 @@ rm -f "${folder:?}/rolling-back" "${folder:?}/warned" "${folder:?}/result" "${fo
 	}
 
 	name := quote(unitName(app.Name))
+	unitPath := quote(unitDir + "/" + unitName(app.Name))
 	fmt.Fprintf(&part, "put \"$folder/watching\" $(($(date +%%s) + %d))\n", bake(app))
-	fmt.Fprintf(&part, `if ! { cp "$folder/watch.service" %s && ctl daemon-reload && ctl enable %s && ctl restart %s; }; then
-	rm -f "${folder:?}/watching"
+	fmt.Fprintf(&part, "if ! { cp \"$folder/watch.service\" %s && ctl daemon-reload && ctl enable %s && ctl restart %s; }; then\n",
+		unitPath, name, name)
+	if canary {
+		// The new release has no traffic yet, and without a watcher it never
+		// gets any, so it is taken away.
+		fmt.Fprintf(&part, `	ctl stop %s || true
+	ctl disable %s || true
+	rm -f %s "${folder:?}/watching" "${folder:?}/previous" "${folder:?}"/step-*.yml
+	ctl daemon-reload || true
+	remove %d || true
 	stop %s
 fi
-`, quote(unitDir+"/"+unitName(app.Name)), name, name,
-		quote(fmt.Sprintf("release %d is live, but its watcher did not start", app.Release)))
+`, name, name, unitPath, app.Release,
+			quote(fmt.Sprintf("the watcher of release %d did not start, release %d keeps serving", app.Release, app.Previous)))
+	} else {
+		fmt.Fprintf(&part, `	rm -f "${folder:?}/watching"
+	stop %s
+fi
+`, quote(fmt.Sprintf("release %d is live, but its watcher did not start", app.Release)))
+	}
 	return part.String(), nil
 }

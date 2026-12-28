@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -34,31 +35,42 @@ func notDeployed(app string) string {
 }
 
 // LiveRelease returns the number of the live release of app and the highest
-// number that was ever live, both 0 when there is none.
-func LiveRelease(address, app string) (current, last int, err error) {
+// number that was ever live, both 0 when there is none. routes is the live
+// Traefik route file of app, nil when there is none. While a release is still
+// being watched, no other deploy can start, and that is an error.
+func LiveRelease(address, app string) (current, last int, routes []byte, err error) {
 	out, err := Run(address, appScript(app)+`current=
 if [ -f "$folder/current" ]; then current=$(cat "$folder/current"); fi
 current=${current:-0}
 last=$current
 if [ -f "$folder/last" ]; then last=$(cat "$folder/last"); fi
+# During a canary the route file has both releases, so stop before it is read.
+[ ! -f "$folder/watching" ] || { echo "release $last of $app is still being watched, wait for it or run tandem rollback" >&2; exit 1; }
 echo "$current $last"
+routes=`+quote(baseDir+"/traefik/routes/"+app+".yml")+`
+if [ -f "$routes" ]; then cat "$routes"; fi
 `)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
+	}
+	// The first line has the numbers, the rest is the route file.
+	first, file, _ := strings.Cut(out, "\n")
+	if file != "" {
+		routes = []byte(file)
 	}
 	var numbers []int
-	for _, text := range strings.Fields(out) {
+	for _, text := range strings.Fields(first) {
 		number, err := strconv.Atoi(text)
 		if err != nil || number < 0 {
-			return 0, 0, fmt.Errorf("cannot read the live release of %s on %s: %q is not a number", app, address, text)
+			return 0, 0, nil, fmt.Errorf("cannot read the live release of %s on %s: %q is not a number", app, address, text)
 		}
 		numbers = append(numbers, number)
 	}
 	if len(numbers) != 2 {
-		return 0, 0, fmt.Errorf("cannot read the live release of %s on %s", app, address)
+		return 0, 0, nil, fmt.Errorf("cannot read the live release of %s on %s", app, address)
 	}
 	// last is written after current, so a broken deploy can leave it behind.
-	return numbers[0], max(numbers[0], numbers[1]), nil
+	return numbers[0], max(numbers[0], numbers[1]), routes, nil
 }
 
 // Follow prints what the watcher of release says until it is done. Stopping it
@@ -107,18 +119,34 @@ sh "$folder/watch.sh" rollback
 	return plain(err, none)
 }
 
+// findNewRelease sets current to the live release, and new to the release that
+// is on its way to replace it in canary steps, or to nothing.
+const findNewRelease = `current=0
+if [ -f "$folder/current" ]; then current=$(cat "$folder/current"); fi
+new=
+if [ -f "$folder/canary" ]; then
+	new=$(cut -d ' ' -f 1 "$folder/canary")
+elif [ -f "$folder/watching" ] && [ ! -f "$folder/rolling-back" ] && [ -f "$folder/last" ] &&
+	[ "$(cat "$folder/last")" -gt "$current" ]; then
+	# The watcher has not started the first step yet.
+	new=$(cat "$folder/last")
+fi
+if [ "$new" = "$current" ]; then new=; fi
+`
+
 // Status prints which release of app is live and how its services are.
 func Status(address, app string, out io.Writer) error {
 	text, err := Run(address, appScript(app)+`[ -f "$folder/current" ] || [ -f "$folder/data.yaml" ] || `+stopWith(notDeployed(app))+`
-current=0
-if [ -f "$folder/current" ]; then
-	current=$(cat "$folder/current")
-	echo "release $current"
+`+findNewRelease+`if [ -f "$folder/current" ]; then echo "release $current"; fi
+if [ -n "$new" ]; then
+	if [ -f "$folder/canary" ]; then echo "canary $(cat "$folder/canary")"; else echo "starting $new"; fi
 fi
 if [ -f "$folder/watching" ]; then echo "watched $(cat "$folder/watching")"; fi
 if [ -f "$folder/rolling-back" ]; then echo rolling; fi
 if [ -f "$folder/previous" ]; then echo "kept $(cat "$folder/previous")"; fi
-for project in "$app-$current" "$app-data"; do
+for project in "$app-$current" ${new:+"$app-$new"} "$app-data"; do
+	# With two releases, say whose services follow.
+	[ -z "$new" ] || echo "of ${project#"$app-"}"
 	ids=$(docker ps -aq --filter "label=com.docker.compose.project=$project")
 	[ -z "$ids" ] || docker inspect -f 'service {{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{with index .State "Health"}}{{.Status}}{{end}}' $ids
 done
@@ -127,9 +155,17 @@ done
 		return plain(err, notDeployed(app))
 	}
 
-	var release, kept, watched string
+	var release, kept, watched, of, starting string
+	var canary []string // the new release, its share and maybe the next share
 	rolling := false
-	var services []string
+	// group counts the releases that came before, so that the services of one
+	// release stay together.
+	type row struct {
+		group int
+		line  string
+	}
+	group := 0
+	var services []row
 	for line := range strings.Lines(text) {
 		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
 		switch name {
@@ -141,6 +177,13 @@ done
 			watched = value
 		case "rolling":
 			rolling = true
+		case "canary":
+			canary = strings.Fields(value)
+		case "starting":
+			starting = value
+		case "of":
+			of = value
+			group++
 		case "service":
 			fields := strings.Fields(value) // service, state and maybe health
 			if len(fields) < 2 {
@@ -150,36 +193,76 @@ done
 			if len(fields) > 2 {
 				state += " (" + fields[2] + ")"
 			}
-			services = append(services, fields[0]+"\t"+state)
+			service := fields[0] + "\t" + state
+			if of != "" {
+				service = of + "\t" + service
+			}
+			services = append(services, row{group, service})
 		}
+	}
+
+	// until is when the watcher is done with this release or canary step.
+	until := ""
+	if seconds, err := strconv.ParseInt(watched, 10, 64); err == nil {
+		until = time.Unix(seconds, 0).UTC().Format(time.TimeOnly) + " UTC"
 	}
 
 	var report strings.Builder
 	if release != "" {
 		fmt.Fprintf(&report, "Release %s of %s is live", release, app)
-		if until, err := strconv.ParseInt(watched, 10, 64); err == nil {
-			if rolling {
+		switch {
+		case starting != "":
+			fmt.Fprintf(&report, ".\nRelease %s is starting, it gets no traffic yet.\n", starting)
+		case len(canary) >= 2:
+			report.WriteString(".\n" + canaryLine(canary, until, rolling) + "\n")
+		default:
+			if until != "" && rolling {
 				report.WriteString(", and is being rolled back")
-			} else {
-				fmt.Fprintf(&report, ", and is being watched until %s UTC", time.Unix(until, 0).UTC().Format(time.TimeOnly))
+			} else if until != "" {
+				report.WriteString(", and is being watched until " + until)
 			}
-		}
-		report.WriteString(".\n")
-		if kept != "" {
-			fmt.Fprintf(&report, "Release %s is kept for a rollback.\n", kept)
+			report.WriteString(".\n")
+			if kept != "" {
+				fmt.Fprintf(&report, "Release %s is kept for a rollback.\n", kept)
+			}
 		}
 		report.WriteString("\n")
 	}
-	slices.Sort(services)
+	slices.SortFunc(services, func(a, b row) int {
+		return cmp.Or(cmp.Compare(a.group, b.group), strings.Compare(a.line, b.line))
+	})
 	table := tabwriter.NewWriter(&report, 0, 0, 2, ' ', 0)
 	// Writing to a strings.Builder cannot fail.
+	if of != "" {
+		_, _ = fmt.Fprint(table, "RELEASE\t")
+	}
 	_, _ = fmt.Fprintln(table, "SERVICE\tSTATE")
 	for _, service := range services {
-		_, _ = fmt.Fprintln(table, service)
+		_, _ = fmt.Fprintln(table, service.line)
 	}
 	_ = table.Flush()
 	_, err = io.WriteString(out, report.String())
 	return err
+}
+
+// canaryLine says how much traffic the new release gets. canary is its number,
+// its share and, below 100%, the share of the next step.
+func canaryLine(canary []string, until string, rolling bool) string {
+	release, share := canary[0], canary[1]
+	line := fmt.Sprintf("Release %s gets %s%% of the traffic", release, share)
+	if share == "100" {
+		line = fmt.Sprintf("Release %s is getting all the traffic", release)
+	}
+	switch {
+	case rolling:
+		return line + ", and is being rolled back."
+	case share == "100" || len(canary) < 3:
+		return line + "."
+	case until == "":
+		return fmt.Sprintf("%s, then %s%%.", line, canary[2])
+	default:
+		return fmt.Sprintf("%s until %s, then %s%%.", line, until, canary[2])
+	}
 }
 
 // History prints the last 20 releases and rollbacks of app, newest first.
@@ -204,14 +287,25 @@ if [ -f "$folder/history" ]; then tail -n 20 "$folder/history"; fi
 type LogOptions struct {
 	Service string // "" means every service
 	Data    bool   // whether to look at the stateful services
+	Canary  bool   // whether to look at the new release of a canary
 	Follow  bool
 	Tail    int
 }
 
-// Logs prints the logs of the live release, or of the stateful services.
+// Logs prints the logs of the live release, of the new release of a canary, or
+// of the stateful services.
 func Logs(address, app string, options LogOptions, out io.Writer) error {
 	file := `"$folder/data.yaml"`
-	if !options.Data {
+	find := ""
+	none := "there is no canary release of " + app + " right now"
+	missing := notDeployed(app) // said when the file is not there
+	switch {
+	case options.Canary:
+		file = `"$folder/release-$new.yaml"`
+		missing = none
+		find = `[ -f "$folder/current" ] || ` + stopWith(notDeployed(app)) + "\n" +
+			findNewRelease + `[ -n "$new" ] || ` + stopWith(none) + "\n"
+	case !options.Data:
 		file = `"$folder/release-$(cat "$folder/current" 2>/dev/null).yaml"`
 	}
 	command := fmt.Sprintf(`docker compose -f "$file" logs --no-color --tail %d`, options.Tail)
@@ -222,7 +316,7 @@ func Logs(address, app string, options LogOptions, out io.Writer) error {
 		command += " " + quote(options.Service)
 	}
 	// What a service wrote to stderr belongs to out too.
-	err := stream(address, appScript(app)+"file="+file+"\n[ -f \"$file\" ] || "+
-		stopWith(notDeployed(app))+"\n"+command+" 2>&1\n", out)
-	return plain(err, notDeployed(app))
+	err := stream(address, appScript(app)+find+"file="+file+"\n[ -f \"$file\" ] || "+
+		stopWith(missing)+"\n"+command+" 2>&1\n", out)
+	return plain(plain(err, none), notDeployed(app))
 }

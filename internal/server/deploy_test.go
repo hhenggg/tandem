@@ -458,7 +458,7 @@ func TestLiveRelease(t *testing.T) {
 				}
 			}
 
-			current, last, err := LiveRelease("my-server", "shop")
+			current, last, _, err := LiveRelease("my-server", "shop")
 			if [2]int{current, last} != tt.want || (err != nil) != tt.wantErr {
 				t.Errorf("got %d, %d and error %v", current, last, err)
 			}

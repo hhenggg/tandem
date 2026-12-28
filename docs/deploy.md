@@ -15,16 +15,17 @@ Releases are numbered 1, 2, 3 and so on, and `deploy` does this on the server:
    private registry.
 4. Waits until each `health_path` answers with a good status, for up to 2
    minutes.
-5. Tells Traefik to switch every domain to the new release at once.
+5. Tells Traefik to switch every domain to the new release at once. With
+   [`canary`](canary.md), the new release gets the traffic in steps instead.
 6. [Watches the new release](rollback.md) for the `bake` time, while the old one
    keeps running. A first release is not watched.
 7. Stops the old release, after at least the `drain` time for its open requests,
    and keeps it for [`tandem rollback`](commands.md#rollback). Older releases are
    removed.
 
-All services of the release file, such as `web` and `api`, switch together. A
-file with only stateful services just runs them, and leaves releases and domains
-alone.
+All services of the release file, such as `web` and `api`, switch together, or
+with `canary` in the [same steps](canary.md#limits). A file with only stateful
+services just runs them, and leaves releases and domains alone.
 
 When the new release fails, `deploy` shows the last lines of its logs and removes
 it. The old release keeps serving, untouched. The same happens when Traefik does

@@ -58,7 +58,8 @@ func readRollback(env environment, s *settings, bake time.Duration) (Rollback, [
 	// Some of these are nil. errors.Join drops those.
 	problems = append(problems,
 		readParsed(env, &written.Auto, "auto", "true or false", func(text string) bool {
-			rollback.Auto = text == "true"
+			// A bad value keeps it on, so canary does not report it as off.
+			rollback.Auto = text != "false"
 			return text == "true" || text == "false"
 		}),
 		readParsed(env, &written.FailErrorRate, "fail_error_rate",

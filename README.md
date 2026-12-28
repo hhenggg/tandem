@@ -22,6 +22,8 @@ Deploy Docker Compose apps to your own server without downtime.
 - **Keeps the old release when the new one fails to start.**
 - **Rolls back by itself.** After the switch it watches errors, speed and health,
   while the old release keeps running.
+- **Canary releases, if you want them.** The new release can get the traffic
+  [in steps](docs/canary.md), such as 10%, 50% and 100%.
 - **Tells you.** It can send Slack and Telegram messages.
 - **Sets up the server.** One command installs Docker, and starts
   [Traefik](https://traefik.io/traefik/) with HTTPS certificates.
@@ -130,6 +132,7 @@ Each one reads the compose file in the current folder. Use `-f` for another file
 - [Configuration](docs/configuration.md): every setting, and placeholders
 - [Prepare a server](docs/server.md): `init`, HTTPS and SSH
 - [Deploy](docs/deploy.md): what a deploy does, and its limits
+- [Canary releases](docs/canary.md): traffic in steps, and its limits
 - [Rollback](docs/rollback.md): what is watched, the messages, and **what a
   rollback cannot undo**, such as changes to your database
 - [Daily commands](docs/commands.md): `status`, `history`, `logs`, `rollback`

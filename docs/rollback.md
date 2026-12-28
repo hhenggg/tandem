@@ -4,6 +4,9 @@ After a deploy switches to a new release, the old release **keeps running** for
 the `bake` time (`5m` when you say nothing). Tandem watches the new release. If
 it goes bad, the traffic goes back to the old one.
 
+With [`canary`](canary.md), the new release gets the traffic in steps, and each
+step is watched.
+
 The watcher runs on your server, under systemd. You can press Ctrl+C or close
 your computer: it goes on by itself, also after a reboot.
 

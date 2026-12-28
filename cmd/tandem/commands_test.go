@@ -31,6 +31,8 @@ func TestDailyCommands(t *testing.T) {
 		{[]string{"logs", "web", "--follow", "--tail", "5"}, "hello", "hello\n",
 			[]string{releaseLogs, "--tail 5 --follow 'web'"}},
 		{[]string{"logs", "db"}, "hello", "hello\n", []string{dataLogs, "--tail 100 'db'"}},
+		{[]string{"logs", "web", "--canary"}, "hello", "hello\n",
+			[]string{`file="$folder/release-$new.yaml"`, "there is no canary release of shop right now", "--tail 100 'web'"}},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -66,6 +68,7 @@ func TestDailyCommandsFail(t *testing.T) {
 	}{
 		{[]string{"logs", "mail"}, `there is no service "mail" in the compose file`},
 		{[]string{"logs", "--tail", "-1"}, "--tail must be 0 or more"},
+		{[]string{"logs", "db", "--canary"}, "--canary does not work with db, as a data service is not part of a release"},
 		{[]string{"status", "-f", "no.yml"}, "read compose file"},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {

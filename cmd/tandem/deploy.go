@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/hhenggg/tandem/internal/config"
 	"github.com/hhenggg/tandem/internal/server"
@@ -40,7 +41,7 @@ func newDeployCmd() *cobra.Command {
 			if _, err := fmt.Fprintf(out, "Connecting to %s...\n", cfg.Server); err != nil {
 				return err
 			}
-			previous, last, err := server.LiveRelease(cfg.Server, cfg.App)
+			previous, last, liveRoutes, err := server.LiveRelease(cfg.Server, cfg.App)
 			if err != nil {
 				return err
 			}
@@ -63,6 +64,8 @@ func newDeployCmd() *cobra.Command {
 				Data:        files.Data,
 				ReleaseFile: files.Release,
 				Links:       files.Links,
+				Canary:      cfg.Canary,
+				LiveRoutes:  liveRoutes,
 			}
 			var urls []string
 			for _, name := range files.Routed {
@@ -77,6 +80,7 @@ func newDeployCmd() *cobra.Command {
 			}
 			slices.Sort(urls)
 
+			canary := app.HasCanary()
 			if err := server.Deploy(cfg.Server, app, out); err != nil {
 				return err
 			}
@@ -84,7 +88,11 @@ func newDeployCmd() *cobra.Command {
 				_, err := fmt.Fprintf(out, "The data services of %s are running.\n", cfg.App)
 				return err
 			}
-			if _, err := fmt.Fprintf(out, "Release %d of %s is live.\n", release, cfg.App); err != nil {
+			ready := fmt.Sprintf("Release %d of %s is live.", release, cfg.App)
+			if canary {
+				ready = fmt.Sprintf("Release %d is ready. It gets the traffic in steps: %s, each watched for %s.", release, steps(cfg.Canary), cfg.Bake)
+			}
+			if _, err := fmt.Fprintln(out, ready); err != nil {
 				return err
 			}
 			for _, url := range urls {
@@ -94,7 +102,11 @@ func newDeployCmd() *cobra.Command {
 			}
 			// A first release has nothing to go back to, so it is not watched.
 			if previous > 0 && cfg.Bake > 0 {
-				if _, err := fmt.Fprintf(out, "Watching it for %s. Ctrl+C is safe, the server goes on by itself...\n", cfg.Bake); err != nil {
+				wait := "Ctrl+C is safe, the server goes on by itself..."
+				if !canary {
+					wait = fmt.Sprintf("Watching it for %s. %s", cfg.Bake, wait)
+				}
+				if _, err := fmt.Fprintln(out, wait); err != nil {
 					return err
 				}
 			}
@@ -105,4 +117,13 @@ func newDeployCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&path, "file", "f", "", "compose file to deploy")
 	return cmd
+}
+
+// steps lists the shares of a canary, such as "10%, 50%, 100%".
+func steps(canary []int) string {
+	var text strings.Builder
+	for _, share := range canary {
+		fmt.Fprintf(&text, "%d%%, ", share)
+	}
+	return text.String() + "100%"
 }

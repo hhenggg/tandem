@@ -32,12 +32,16 @@ func newLogsCmd() *cobra.Command {
 				// Stateful services run apart from the releases.
 				options.Data = service.Role == "stateful"
 			}
+			if options.Canary && options.Data {
+				return fmt.Errorf("--canary does not work with %s, as a data service is not part of a release", options.Service)
+			}
 			return server.Logs(cfg.Server, cfg.App, options, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVarP(&path, "file", "f", "", "compose file of the app")
 	// No -f for --follow, as it means --file in every command.
 	cmd.Flags().BoolVar(&options.Follow, "follow", false, "go on printing new lines, until Ctrl+C")
+	cmd.Flags().BoolVar(&options.Canary, "canary", false, "show the new release of a canary, not the live one")
 	cmd.Flags().IntVar(&options.Tail, "tail", 100, "how many of the last lines to show for each container")
 	return cmd
 }

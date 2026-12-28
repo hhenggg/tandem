@@ -30,6 +30,7 @@ type Config struct {
 	TLSEmail string
 	Bake     time.Duration // how long to watch the new version before the old one is removed
 	Drain    time.Duration // how long the old version gets to finish its open requests
+	Canary   []int         // share of traffic in percent at each step before 100, nil without canary
 	Rollback Rollback
 	Notify   Notify
 	Services map[string]Service // every service by name, with or without x-tandem
@@ -43,6 +44,7 @@ type settings struct {
 	TLSEmail yaml.Node `yaml:"tls_email"`
 	Bake     yaml.Node `yaml:"bake"`
 	Drain    yaml.Node `yaml:"drain"`
+	Canary   yaml.Node `yaml:"canary"`
 	Rollback yaml.Node `yaml:"rollback"`
 	Notify   yaml.Node `yaml:"notify"`
 }
@@ -171,6 +173,9 @@ func Load(path string) (*Config, error) {
 	problems = append(problems, appErr, serverErr, emailErr,
 		bakeErr,
 		readDuration(env, &s.Drain, "drain", &config.Drain))
+	canary, canaryProblems := readCanary(env, &s.Canary)
+	config.Canary = canary
+	problems = append(problems, canaryProblems...)
 	bake := config.Bake
 	if bakeErr != nil || !allRead {
 		bake = 0 // a bake that could not be read is not called too short
@@ -189,10 +194,23 @@ func Load(path string) (*Config, error) {
 	if allRead && appErr == nil && config.App == "" {
 		problems = append(problems, errors.New("no app config found in x-tandem"))
 	}
-	problems = append(problems, checkSections(data, &file)...)
+	sectionProblems := checkSections(data, &file)
+	problems = append(problems, sectionProblems...)
 	services, serviceProblems := readServices(env, &file.Services)
 	config.Services = services
 	problems = append(problems, serviceProblems...)
+	// A canary with a bad value still counts as a canary.
+	if allRead && (len(canary) > 0 || len(canaryProblems) > 0) {
+		if bakeErr == nil && config.Bake == 0 {
+			problems = append(problems, fmt.Errorf("line %d: bake must be more than 0s with canary, as each step is watched for that long (default: 5m)", s.Bake.Line))
+		}
+		problems = append(problems, checkAutoForCanary(s, rollback))
+		// A mistake in a service or an include may be why no route is seen.
+		// errors.Join is nil when serviceProblems holds only nils.
+		if len(sectionProblems) == 0 && errors.Join(serviceProblems...) == nil && !hasRoute(services) {
+			problems = append(problems, fmt.Errorf("line %d: canary needs a service with a route, as there is no traffic to split without one", s.Canary.Line))
+		}
+	}
 	problems = append(problems, env.checkPlaceholders(data)...)
 	if err := errors.Join(problems...); err != nil {
 		return nil, fmt.Errorf("problems in %s:\n%w", path, err)
